@@ -42,6 +42,9 @@ struct ProgramMockView: View {
 
     @Query(filter: #Predicate<LiftSet> { !$0.deleted }) private var allLiftSets: [LiftSet]
     @Query private var entitlementRecords: [EntitlementGrant]
+
+    /// The full set-plan detail, from the corner control on the underway and receipt cards.
+    @State private var showSetPlanDetail = false
     /// Every plan the generator may choose from — built-ins plus anything the user wrote.
     /// The catalog lives in client code, so the backend has no copy and we send ours.
     @Query(filter: #Predicate<SetPlan> { !$0.deleted }) private var setPlans: [SetPlan]
@@ -216,8 +219,14 @@ struct ProgramMockView: View {
             if trusted { reconcileOnAppear() }
         }
         .fullScreenCover(isPresented: $showUpsell) {
-            UpsellView(initialPage: SubscriptionConfig.upsellPage(for: SubscriptionConfig.smartSessionsTitle),
-                       source: SubscriptionConfig.UpsellSource.sessionTab) { _ in showUpsell = false }
+            PremiumPaywall(source: .sessionTab) { _ in showUpsell = false }
+        }
+        .fullScreenCover(isPresented: $showSetPlanDetail) {
+            ActiveSetPlanDetailView(
+                items: sessionStore.items,
+                beforeWeights: setPlanDetailWeights.before,
+                afterWeights: setPlanDetailWeights.after
+            )
         }
         .sheet(isPresented: $showRevise) { reviseSheet }
         .sheet(item: $planEditTarget) { target in
@@ -483,9 +492,79 @@ struct ProgramMockView: View {
     private var activeCard: some View {
         if sessionStore.activePhase == .underway {
             underwayCard
+                .overlay(alignment: .topTrailing) { setPlanExpandButton }
         } else {
             planningCard
         }
+    }
+
+    // MARK: - Set-plan detail
+
+    /// The same control the Lift tab's session navigator carries, in the same corner.
+    ///
+    /// MIRRORED `rectangle.expand.diagonal`, matching the navigator and the focused lift card — by
+    /// the time a reader meets it here they have already seen it twice, so it needs no explaining.
+    /// Only drawn while there is a session to expand.
+    @ViewBuilder
+    private var setPlanExpandButton: some View {
+        if !sessionStore.items.isEmpty {
+            Button {
+                showSetPlanDetail = true
+            } label: {
+                Image(systemName: "rectangle.expand.diagonal")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.4))
+                    .scaleEffect(x: -1, y: 1)
+                    .frame(width: 34, height: 30)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, 6)
+            .padding(.top, 6)
+            .accessibilityLabel("Expand today's session")
+        }
+    }
+
+    /// The two bodies the detail view compares.
+    ///
+    /// LIFTED FROM `CheckInView.setPlanDetailWeights` RATHER THAN REDERIVED. Same scope, same
+    /// filter, same projection — because the same sheet opened from two tabs showing two different
+    /// bodies for one session would be the worst possible version of this.
+    ///
+    /// Before is a real historical reading: the set list filtered to what was logged before
+    /// `startedAt`, with `heatByExercise` run over that, so the recency decay applies to the dates
+    /// it would have applied to then. After is everything logged plus the planned effort of every
+    /// set still ahead — which for a finished session is simply everything logged.
+    private var setPlanDetailWeights: (before: [String: Float], after: [String: Float]) {
+        let scope = MuscleActivation.mappedExerciseIds
+
+        let priorSets: [LiftSet]
+        if let startedAt = sessionStore.startedAt {
+            priorSets = allLiftSets.filter { $0.createdAt < startedAt }
+        } else {
+            priorSets = allLiftSets
+        }
+
+        let beforeHeat = LiftMomentum.heatByExercise(
+            sets: priorSets, estimated1RMs: allEstimated1RM, limitedTo: scope
+        )
+
+        var afterHeat = LiftMomentum.heatByExercise(
+            sets: allLiftSets, estimated1RMs: allEstimated1RM, limitedTo: scope
+        )
+        for item in sessionStore.items {
+            let remaining = item.sequence.dropFirst(item.loggedEfforts.count)
+            guard !remaining.isEmpty else { continue }
+            let gain = remaining.reduce(0.0) {
+                $0 + LiftMomentum.plannedEffort(forKey: $1).weight
+            }
+            afterHeat[item.exerciseId] = min(1, (afterHeat[item.exerciseId] ?? 0) + gain)
+        }
+
+        return (
+            MuscleActivation.regionWeights(heat: beforeHeat),
+            MuscleActivation.regionWeights(heat: afterHeat)
+        )
     }
 
     /// Provenance and disclaimer, under the session widget.
@@ -985,7 +1064,17 @@ struct ProgramMockView: View {
             && sessionStore.receipt.allSatisfy { $0.loggedSets >= $0.plannedSetCount }
     }
 
+    /// THE CONTROL IS ON THE RECEIPT TOO, which was not obvious and is right. A finished session is
+    /// the one you most want to look at in full — what the plan asked for against what you actually
+    /// logged — and the detail view reads a completed session correctly without a special case: its
+    /// start-of-session figure is still the body you began with, and "after" is now simply where
+    /// you are.
     private var receiptCard: some View {
+        receiptCardBody
+            .overlay(alignment: .topTrailing) { setPlanExpandButton }
+    }
+
+    private var receiptCardBody: some View {
         VStack(spacing: 16) {
             VStack(spacing: 8) {
                 Image(systemName: "checkmark.circle.fill")

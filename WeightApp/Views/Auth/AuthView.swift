@@ -20,6 +20,7 @@ struct AuthView: View {
     @State private var isKeyboardVisible = false
     @State private var isSubmitting = false
     @State private var safariURL: URL?
+    @State private var showSafetyInfo = false
     @FocusState private var focusedField: Field?
     private let hapticFeedback = UIImpactFeedbackGenerator(style: .light)
 
@@ -64,9 +65,15 @@ struct AuthView: View {
                                         .font(.bebasNeue(size: 34))
                                         .foregroundStyle(.white)
 
-                                    Text("Strength Tracker")
+                                    // FOLLOWS THE TAB. "Strength Tracker" described the app to
+                                    // someone who had already chosen to install it; this says what
+                                    // the form in front of them is for.
+                                    Text(authMode == .signUp
+                                         ? "Create an account to save your lifts"
+                                         : "Welcome back")
                                         .font(.inter(size: 14))
                                         .foregroundStyle(.white.opacity(0.6))
+                                        .multilineTextAlignment(.center)
                                 }
                             }
                             .padding(.top, 60)
@@ -269,35 +276,8 @@ struct AuthView: View {
                             .cornerRadius(10)
                             .id(authMode)
 
-                            // Terms and Privacy footer
-                            VStack(spacing: 4) {
-                                Text("By signing up you agree to the")
-                                    .font(.inter(size: 12))
-                                    .foregroundStyle(.white.opacity(0.5))
-
-                                HStack(spacing: 4) {
-                                    Button {
-                                        safariURL = SubscriptionConfig.termsURL
-                                    } label: {
-                                        Text("Terms and Conditions")
-                                            .font(.inter(size: 12))
-                                            .foregroundStyle(Color.appAccent)
-                                    }
-
-                                    Text("and")
-                                        .font(.inter(size: 12))
-                                        .foregroundStyle(.white.opacity(0.5))
-
-                                    Button {
-                                        safariURL = SubscriptionConfig.privacyURL
-                                    } label: {
-                                        Text("Privacy Policy")
-                                            .font(.inter(size: 12))
-                                            .foregroundStyle(Color.appAccent)
-                                    }
-                                }
-                            }
-                            .padding(.top, 16)
+                            legalLine
+                                .padding(.top, 16)
                         }
                         .padding(.horizontal, 32)
 
@@ -346,7 +326,98 @@ struct AuthView: View {
                 SafariView(url: url)
                     .ignoresSafeArea()
             }
+            // A SHEET, NOT A GATE. Nothing is required of the reader here and nothing is returned
+            // — dismissing it either way lands them back on the form with what they typed intact,
+            // because this never unmounts it.
+            .sheet(isPresented: $showSafetyInfo) {
+                SafetyInfoSheet()
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+                    // Matches the top of the sheet's own gradient, so the rounded corners do not
+                    // show the system's light material behind them.
+                    .presentationBackground(Color(white: 0.12))
+            }
         }
+    }
+
+    // MARK: - Legal line
+
+    /// THREE AUTHORED LINES, NOT A WRAPPED PARAGRAPH.
+    ///
+    /// The breaks are specified, so they are built rather than left to the layout engine: one
+    /// `Text` per line, each its own `AttributedString`. Letting a single paragraph wrap would
+    /// put the breaks wherever the width happened to fall, and they would move between a 375pt
+    /// phone and a 430pt one.
+    ///
+    /// `lineLimit(1)` + `minimumScaleFactor` is what holds them. The longest line — the two
+    /// policy names — is about 220pt against roughly 310 of usable width on the narrowest phone,
+    /// so the scaling should never engage; it is there so that a longer translation shrinks a
+    /// line instead of silently re-wrapping it and destroying the shape.
+    ///
+    /// IT CARRIES THE ACKNOWLEDGEMENT NOW, which the safety screen used to. That is why it is
+    /// identical on Login: the sentence is about using the app, not about creating an account.
+    private var legalLine: some View {
+        VStack(spacing: 3) {
+            Text(legalLineOne)
+            Text(legalLineTwo)
+            Text(legalLineThree)
+        }
+            .font(.inter(size: 12))
+            .multilineTextAlignment(.center)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            // BELT AND BRACES ON THE LINK COLOUR. Runs carry an explicit `foregroundColor`, and
+            // this sets the tint links fall back to — SwiftUI has not always honoured the former
+            // for link runs, and a blue link in this palette is unmistakable.
+            .tint(Color.appAccent)
+            .environment(\.openURL, OpenURLAction { url in
+                // Private scheme, so these never reach the system. The two policy links keep
+                // today's behaviour — an in-app Safari sheet — and the third opens a local sheet.
+                switch url.absoluteString {
+                case Self.termsLink:   safariURL = SubscriptionConfig.termsURL
+                case Self.privacyLink: safariURL = SubscriptionConfig.privacyURL
+                case Self.safetyLink:  showSafetyInfo = true
+                default:               return .systemAction
+                }
+                return .handled
+            })
+    }
+
+    private static let termsLink = "liftthebull://terms"
+    private static let privacyLink = "liftthebull://privacy"
+    private static let safetyLink = "liftthebull://safety"
+
+    /// A NOTCH BRIGHTER THAN IT WAS — 0.5 to 0.62. The line is no longer only housekeeping; it is
+    /// where the reader is told they lift at their own risk, and that should not be the faintest
+    /// thing on the screen.
+    private static let legalGray = Color.white.opacity(0.62)
+
+    private static func plain(_ string: String) -> AttributedString {
+        var run = AttributedString(string)
+        run.foregroundColor = legalGray
+        return run
+    }
+
+    private static func link(_ string: String, _ destination: String) -> AttributedString {
+        var run = AttributedString(string)
+        run.link = URL(string: destination)
+        run.foregroundColor = Color.appAccent
+        return run
+    }
+
+    private var legalLineOne: AttributedString {
+        Self.plain("By continuing you agree to the")
+    }
+
+    private var legalLineTwo: AttributedString {
+        Self.link("Terms and Conditions", Self.termsLink)
+            + Self.plain(" and ")
+            + Self.link("Privacy Policy", Self.privacyLink)
+            + Self.plain(",")
+    }
+
+    private var legalLineThree: AttributedString {
+        Self.plain("and acknowledge the ") + Self.link("Safety info", Self.safetyLink)
     }
 
     private func handleSubmit() async {

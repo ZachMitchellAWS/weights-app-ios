@@ -34,10 +34,6 @@ struct AnalyticsView: View {
     @Query private var userPropertiesArray: [UserProperties]
     @Environment(\.modelContext) private var modelContext
     @State private var showUpsell = false
-    @State private var showReportCardUpsell = false
-    @State private var showShareSheet = false
-    @State private var reportCardImage: UIImage? = nil
-    @State private var isGenerating = false
 
     // Static flag to track if we've ever loaded (persists across view recreation)
     private static var hasEverLoaded = false
@@ -52,16 +48,6 @@ struct AnalyticsView: View {
         userPropertiesArray.first
     }
 
-    private var canGenerate: Bool {
-        userProperties?.bodyweight != nil && userProperties?.biologicalSex != nil && !allSets.isEmpty
-    }
-
-    /// Page index for the Progress Card feature in the upsell carousel.
-    /// Page index is the feature's array index — there is no overview page in front.
-    private var progressCardUpsellPage: Int {
-        SubscriptionConfig.upsellPage(for: SubscriptionConfig.progressCardTitle)
-    }
-
     /// Page index for the Advanced Analytics feature in the upsell carousel
     private var analyticsUpsellPage: Int {
         SubscriptionConfig.upsellPage(for: SubscriptionConfig.analyticsTitle)
@@ -72,8 +58,6 @@ struct AnalyticsView: View {
             if isLoaded {
                 ScrollView {
                     LazyVStack(spacing: 16) {
-                        reportCardButton
-
                         // First widget on purpose. Every other one here reports what has
                         // already happened; this is the only one that answers a question
                         // about today, and it is the same signal the Session generator picks
@@ -113,18 +97,7 @@ struct AnalyticsView: View {
                     .padding(.bottom, 16)
                 }
                 .fullScreenCover(isPresented: $showUpsell) {
-                    UpsellView(initialPage: analyticsUpsellPage, source: SubscriptionConfig.UpsellSource.lockedAnalytics) { _ in showUpsell = false }
-                }
-                .fullScreenCover(isPresented: $showReportCardUpsell) {
-                    UpsellView(initialPage: progressCardUpsellPage, source: SubscriptionConfig.UpsellSource.lockedProgressCard) { _ in showReportCardUpsell = false }
-                }
-                .sheet(isPresented: $showShareSheet) {
-                    if let image = reportCardImage {
-                        ShareSheet(activityItems: [
-                            image,
-                            "Check out my Progress Card from Lift the Bull!" as String
-                        ])
-                    }
+                    PremiumPaywall(source: .lockedAnalytics) { _ in showUpsell = false }
                 }
             } else {
                 VStack {
@@ -143,62 +116,6 @@ struct AnalyticsView: View {
             await MainActor.run {
                 AnalyticsView.hasEverLoaded = true
                 isLoaded = true
-            }
-        }
-    }
-
-    // MARK: - Report Card Button
-
-    private var reportCardButton: some View {
-        Button {
-            if !isPremium {
-                AmplitudeService.shared.track(.lockedWidgetTapped(feature: "progress_card"))
-                showReportCardUpsell = true
-            } else if canGenerate {
-                generateAndShare()
-            }
-        } label: {
-            HStack(spacing: 8) {
-                if isGenerating {
-                    ProgressView()
-                        .progressViewStyle(CircularProgressViewStyle(tint: .appAccent))
-                        .scaleEffect(0.8)
-                } else {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(.appAccent)
-                }
-                Text("Progress Card")
-                    .font(.interSemiBold(size: 15))
-                    .bold()
-                    .foregroundColor(.white)
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 44)
-            .background(Color.white.opacity(0.08))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color.appAccent.opacity(0.4), lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-        }
-        .disabled(isGenerating || (isPremium && !canGenerate))
-    }
-
-    private func generateAndShare() {
-        guard let bw = userProperties?.bodyweight,
-              let sex = userProperties?.biologicalSex else { return }
-        isGenerating = true
-        DispatchQueue.main.async {
-            reportCardImage = ReportCardGenerator.generate(
-                modelContext: modelContext,
-                bodyweight: bw,
-                biologicalSex: sex,
-                weightUnit: userProperties?.preferredWeightUnit ?? .lbs
-            )
-            isGenerating = false
-            if reportCardImage != nil {
-                showShareSheet = true
             }
         }
     }

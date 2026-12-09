@@ -158,11 +158,26 @@ enum SubscriptionConfig {
         /// Opened from More -> Developer. Separate from `firstWeekDevPreview` so the intro-offer
         /// study and the shipping first-week paywall never share rows.
         case introOfferDevPreview = "intro_offer_dev_preview"
+        /// Opened from More -> Developer. Separate again, for the same reason the two above are
+        /// separate from each other: three paywall designs now exist side by side and pooling any
+        /// two of their dev opens would make both unreadable.
+        case bodyMapDevPreview = "body_map_dev_preview"
         /// Auto-raised ten seconds after the starting strength tier unlocks, from wherever the
         /// user happens to be. Its own case because it is the only unprompted presentation in
         /// the app — every other source is a tap — so its conversion rate is not comparable to
         /// any of them and must never be averaged in.
         case tierUnlock = "tier_unlock"
+        /// Raised when the Body Map tab's one free look runs out — ten seconds after the reader
+        /// first touches it, once per install.
+        ///
+        /// ITS OWN CASE FOR THE SAME REASON `tierUnlock` HAS ONE: it is unprompted. The reader did
+        /// not tap a locked thing, they were looking at an unlocked one — so its conversion rate is
+        /// not comparable to any tap-driven source and must never be averaged in with them. It is
+        /// also distinct from `lockedBodyMap` below, which IS a tap, on the same screen, by a reader
+        /// who has already seen this one.
+        case bodyMapPreviewExpired = "body_map_preview_expired"
+        /// Tapping the Body Map tab's locked state, after the free look has been spent.
+        case lockedBodyMap = "locked_body_map"
     }
 
     /// Carousel page for a feature, by title.

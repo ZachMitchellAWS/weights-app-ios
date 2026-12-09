@@ -86,6 +86,12 @@ class PurchaseService: ObservableObject {
     /// the event, so renewal behaviour stays analysable without corrupting ad spend.
     private func logPurchaseIfNew(transaction: Transaction, userInitiated: Bool) {
         guard loggedTransactionIds.insert(transaction.id).inserted else { return }
+
+        // THE ONE THING THAT CAN CHANGE TRIAL ELIGIBILITY, and the reason caching it is safe.
+        // This is the choke point every transaction passes through — direct purchases and the
+        // `Transaction.updates` stream alike — so a cached "available" cannot outlive the
+        // purchase that consumed it.
+        IntroOfferService.shared.invalidateTrialState()
         let product = products.first(where: { $0.id == transaction.productID })
         if userInitiated {
             // `offerState` rides along for the BigQuery export. Ads cannot filter on it — same
@@ -121,8 +127,39 @@ class PurchaseService: ObservableObject {
 
     // MARK: - Product Loading
 
-    /// Load available products from the App Store
-    func loadProducts() async {
+    /// In flight, if a load is running. Lets a second caller await the FIRST request instead of
+    /// starting a competing one — see `loadProducts`.
+    private var productLoad: Task<Void, Never>?
+
+    /// Load available products from the App Store, once per session.
+    ///
+    /// THE LAUNCH CALL WAS ALREADY THERE AND WAS NOT HELPING. `WeightAppApp` warms this on launch
+    /// specifically so "every paywall's resolution is effectively instant" — but this function had
+    /// no guard, so every paywall then awaited a FRESH `Product.products(for:)` anyway. The warm
+    /// call did the work and the paywall paid for it again; the comment described an intent the
+    /// code did not implement.
+    ///
+    /// Two separate protections, because they fix different races:
+    ///
+    ///   * already loaded -> return immediately. This is the paywall-after-launch case.
+    ///   * load in flight -> await THAT task. This is the paywall-during-launch case, where a
+    ///     plain "is it empty" check would still fire a second request.
+    ///
+    /// `force` is for the pricing debug screen, which exists to re-ask the App Store.
+    func loadProducts(force: Bool = false) async {
+        if !force, !products.isEmpty { return }
+        if let existing = productLoad {
+            await existing.value
+            return
+        }
+
+        let task = Task { @MainActor in await self.fetchProducts() }
+        productLoad = task
+        await task.value
+        productLoad = nil
+    }
+
+    private func fetchProducts() async {
         do {
             // ALL FIVE, new and legacy. The legacy pair is not displayed or sold anywhere, but
             // `logPurchaseIfNew` resolves a transaction's price by matching its product id

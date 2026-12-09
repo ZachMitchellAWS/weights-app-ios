@@ -31,6 +31,7 @@ struct PaywallPreviewDevRows: View {
     @Binding var showCarouselPreview: Bool
     @Binding var showFirstWeekPaywall: Bool
     @Binding var showIntroOfferPaywall: Bool
+    @Binding var showBodyMapPaywall: Bool
 
     var body: some View {
         // The carousel. Its own state, no longer sharing `showUpsellPreview` with the More tab
@@ -48,6 +49,11 @@ struct PaywallPreviewDevRows: View {
         // overrides below, not by which button you press — which is what makes those overrides
         // apply to the real entry points too.
         row("Show Intro Offer Paywall", "tag.fill") { showIntroOfferPaywall = true }
+
+        // The post-onboarding paywall on staging. Listed here anyway: finishing onboarding is a
+        // long way to walk to look at one screen, and this is the only way to reach it on a
+        // Production build.
+        row("Show Body Map Paywall", "figure.stand") { showBodyMapPaywall = true }
     }
 
     private func row(_ title: String, _ glyph: String, action: @escaping () -> Void) -> some View {

@@ -1,0 +1,2537 @@
+{
+  "_readme": {
+    "task": "For each exercise, list the muscles it trains under the right category, each with a value inside that category's band.",
+    "keys": "Exercise UUIDs. Do not change them, do not add or remove exercises. 'name' and 'movement' are context for you and are ignored by the app.",
+    "values": "0-1 and PERCEPTUAL -- 0.5 should LOOK half as lit, not emit half the light. The app converts to linear space before rendering.",
+    "bands": {
+      "primary": [
+        0.8,
+        1.0
+      ],
+      "secondary": [
+        0.55,
+        0.79
+      ],
+      "tertiary": [
+        0.3,
+        0.54
+      ],
+      "stabilizer": [
+        0.01,
+        0.29
+      ]
+    },
+    "meaning": {
+      "primary": "the muscle the exercise is for",
+      "secondary": "meaningfully trained, but not the target",
+      "tertiary": "contributes",
+      "stabilizer": "holds position, does not move the load"
+    },
+    "muscles": [
+      "upperChest",
+      "midLowerChest",
+      "frontDelts",
+      "sideDelts",
+      "rearDelts",
+      "biceps",
+      "brachialis",
+      "tricepsLong",
+      "tricepsLateral",
+      "forearmFlexors",
+      "forearmExtensors",
+      "upperTraps",
+      "midTraps",
+      "lats",
+      "spinalErectors",
+      "upperAbs",
+      "lowerAbs",
+      "obliques",
+      "serratus",
+      "gluteMax",
+      "upperGlutes",
+      "centralQuads",
+      "outerQuads",
+      "innerQuads",
+      "adductors",
+      "outerHamstrings",
+      "innerHamstrings",
+      "innerCalf",
+      "outerCalf",
+      "soleus",
+      "tibialis",
+      "brachioradialis",
+      "frontSideNeck",
+      "rearNeck",
+      "lowerTraps",
+      "rotatorCuff",
+      "hipFlexors"
+    ],
+    "rules": [
+      "Use only muscle ids from the 'muscles' list -- spelling must match exactly.",
+      "A muscle may appear in at most ONE category per exercise.",
+      "A value must fall inside its own category's band; the app rejects the file at launch otherwise.",
+      "Within a category, vary the values. Two tertiary muscles are rarely involved to exactly the same degree, and being able to say so is the point of having a number as well as a category.",
+      "Leave a category empty rather than inventing an entry for it.",
+      "Prefer fewer, more honest entries over exhaustive ones -- everything listed lights up on a 3D figure, and a body lit everywhere says nothing."
+    ]
+  },
+  "exercises": {
+    "00000000-0000-0000-0001-000000000001": {
+      "name": "Deadlifts",
+      "movement": "hinge",
+      "primary": {
+        "gluteMax": 0.85,
+        "spinalErectors": 0.95,
+        "outerHamstrings": 0.86,
+        "innerHamstrings": 0.83
+      },
+      "secondary": {
+        "forearmFlexors": 0.66,
+        "upperTraps": 0.62,
+        "lats": 0.57
+      },
+      "tertiary": {
+        "midTraps": 0.52,
+        "outerQuads": 0.5,
+        "innerQuads": 0.48,
+        "adductors": 0.46
+      },
+      "stabilizer": {
+        "obliques": 0.26,
+        "upperGlutes": 0.24,
+        "upperAbs": 0.21,
+        "centralQuads": 0.19,
+        "lowerAbs": 0.16
+      }
+    },
+    "00000000-0000-0000-0001-000000000002": {
+      "name": "Squats",
+      "movement": "squat",
+      "primary": {
+        "outerQuads": 1.0,
+        "innerQuads": 0.97,
+        "gluteMax": 0.9
+      },
+      "secondary": {
+        "adductors": 0.62
+      },
+      "tertiary": {
+        "centralQuads": 0.5,
+        "spinalErectors": 0.48,
+        "upperGlutes": 0.4
+      },
+      "stabilizer": {
+        "obliques": 0.24,
+        "upperAbs": 0.2,
+        "outerHamstrings": 0.18,
+        "soleus": 0.17,
+        "lowerAbs": 0.16,
+        "innerHamstrings": 0.15
+      }
+    },
+    "00000000-0000-0000-0001-000000000003": {
+      "name": "Bench Press",
+      "movement": "push",
+      "primary": {
+        "midLowerChest": 1.0
+      },
+      "secondary": {
+        "tricepsLateral": 0.76,
+        "frontDelts": 0.74,
+        "upperChest": 0.64
+      },
+      "tertiary": {
+        "tricepsLong": 0.45
+      },
+      "stabilizer": {
+        "midTraps": 0.2,
+        "lats": 0.15,
+        "serratus": 0.13
+      }
+    },
+    "00000000-0000-0000-0001-000000000004": {
+      "name": "Overhead Press",
+      "movement": "push",
+      "primary": {
+        "frontDelts": 1.0
+      },
+      "secondary": {
+        "tricepsLateral": 0.76,
+        "sideDelts": 0.68
+      },
+      "tertiary": {
+        "upperTraps": 0.5,
+        "upperChest": 0.46,
+        "serratus": 0.44,
+        "tricepsLong": 0.42,
+        "lowerTraps": 0.38
+      },
+      "stabilizer": {
+        "obliques": 0.27,
+        "upperAbs": 0.25,
+        "lowerAbs": 0.22,
+        "gluteMax": 0.15,
+        "spinalErectors": 0.14
+      }
+    },
+    "00000000-0000-0000-0001-000000000005": {
+      "name": "Barbell Rows",
+      "movement": "pull",
+      "primary": {
+        "lats": 1.0,
+        "midTraps": 0.95
+      },
+      "secondary": {
+        "rearDelts": 0.72,
+        "brachialis": 0.62,
+        "biceps": 0.6
+      },
+      "tertiary": {
+        "lowerTraps": 0.52,
+        "spinalErectors": 0.5,
+        "brachioradialis": 0.48,
+        "rotatorCuff": 0.46,
+        "forearmFlexors": 0.42
+      },
+      "stabilizer": {
+        "upperTraps": 0.25,
+        "outerHamstrings": 0.2,
+        "gluteMax": 0.18,
+        "innerHamstrings": 0.17,
+        "obliques": 0.15
+      }
+    },
+    "00000000-0000-0000-0001-000000000006": {
+      "name": "Pull Ups",
+      "movement": "pull",
+      "primary": {
+        "lats": 1.0
+      },
+      "secondary": {
+        "brachialis": 0.66,
+        "midTraps": 0.64,
+        "biceps": 0.6
+      },
+      "tertiary": {
+        "rotatorCuff": 0.52,
+        "brachioradialis": 0.5,
+        "lowerTraps": 0.48,
+        "forearmFlexors": 0.44,
+        "rearDelts": 0.42
+      },
+      "stabilizer": {
+        "upperAbs": 0.24,
+        "midLowerChest": 0.22,
+        "lowerAbs": 0.21,
+        "obliques": 0.2,
+        "spinalErectors": 0.16,
+        "tricepsLong": 0.14
+      }
+    },
+    "00000000-0000-0000-0001-000000000007": {
+      "name": "Weighted Dips",
+      "movement": "push",
+      "primary": {
+        "midLowerChest": 1.0,
+        "tricepsLateral": 0.92
+      },
+      "secondary": {
+        "frontDelts": 0.74,
+        "tricepsLong": 0.62
+      },
+      "tertiary": {
+        "upperChest": 0.4,
+        "serratus": 0.34
+      },
+      "stabilizer": {
+        "lowerTraps": 0.22,
+        "lats": 0.2,
+        "upperAbs": 0.19,
+        "lowerAbs": 0.16,
+        "obliques": 0.14
+      }
+    },
+    "00000000-0000-0000-0001-000000000008": {
+      "name": "Barbell Curls",
+      "movement": "pull",
+      "primary": {
+        "biceps": 1.0,
+        "brachialis": 0.85
+      },
+      "secondary": {
+        "brachioradialis": 0.6
+      },
+      "tertiary": {
+        "forearmFlexors": 0.4
+      },
+      "stabilizer": {
+        "frontDelts": 0.2,
+        "upperTraps": 0.15,
+        "spinalErectors": 0.13
+      }
+    },
+    "00000000-0000-0000-0001-000000000009": {
+      "name": "Romanian Deadlifts",
+      "movement": "hinge",
+      "primary": {
+        "outerHamstrings": 1.0,
+        "innerHamstrings": 0.95,
+        "gluteMax": 0.9
+      },
+      "secondary": {
+        "spinalErectors": 0.76
+      },
+      "tertiary": {
+        "forearmFlexors": 0.5,
+        "adductors": 0.45,
+        "upperTraps": 0.42,
+        "lats": 0.4,
+        "midTraps": 0.36
+      },
+      "stabilizer": {
+        "obliques": 0.22,
+        "upperGlutes": 0.2
+      }
+    },
+    "00000000-0000-0000-0001-000000000010": {
+      "name": "Dumbbell Curls",
+      "movement": "pull",
+      "primary": {
+        "biceps": 1.0,
+        "brachialis": 0.84
+      },
+      "secondary": {
+        "brachioradialis": 0.58
+      },
+      "tertiary": {
+        "forearmFlexors": 0.36
+      },
+      "stabilizer": {
+        "frontDelts": 0.2
+      }
+    },
+    "00000000-0000-0000-0001-000000000011": {
+      "name": "Concentration Curls",
+      "movement": "pull",
+      "primary": {
+        "biceps": 1.0,
+        "brachialis": 0.86
+      },
+      "secondary": {
+        "brachioradialis": 0.56
+      },
+      "tertiary": {
+        "forearmFlexors": 0.34
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000012": {
+      "name": "Incline Dumbbell Curls",
+      "movement": "pull",
+      "primary": {
+        "biceps": 1.0,
+        "brachialis": 0.82
+      },
+      "secondary": {
+        "brachioradialis": 0.57
+      },
+      "tertiary": {
+        "forearmFlexors": 0.34
+      },
+      "stabilizer": {
+        "frontDelts": 0.22
+      }
+    },
+    "00000000-0000-0000-0001-000000000013": {
+      "name": "Hammer Curls",
+      "movement": "pull",
+      "primary": {
+        "brachioradialis": 1.0,
+        "brachialis": 0.92
+      },
+      "secondary": {
+        "biceps": 0.75
+      },
+      "tertiary": {
+        "forearmExtensors": 0.36
+      },
+      "stabilizer": {
+        "forearmFlexors": 0.2,
+        "frontDelts": 0.18
+      }
+    },
+    "00000000-0000-0000-0001-000000000014": {
+      "name": "Low Pulley Curls",
+      "movement": "pull",
+      "primary": {
+        "biceps": 1.0,
+        "brachialis": 0.84
+      },
+      "secondary": {
+        "brachioradialis": 0.57
+      },
+      "tertiary": {
+        "forearmFlexors": 0.37
+      },
+      "stabilizer": {
+        "frontDelts": 0.18
+      }
+    },
+    "00000000-0000-0000-0001-000000000015": {
+      "name": "High Pulley Curls",
+      "movement": "pull",
+      "primary": {
+        "biceps": 1.0,
+        "brachialis": 0.82
+      },
+      "secondary": {
+        "brachioradialis": 0.56
+      },
+      "tertiary": {
+        "forearmFlexors": 0.33
+      },
+      "stabilizer": {
+        "sideDelts": 0.22
+      }
+    },
+    "00000000-0000-0000-0001-000000000016": {
+      "name": "Machine Curls",
+      "movement": "pull",
+      "primary": {
+        "biceps": 1.0,
+        "brachialis": 0.88
+      },
+      "secondary": {
+        "brachioradialis": 0.57
+      },
+      "tertiary": {
+        "forearmFlexors": 0.33
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000017": {
+      "name": "Preacher Curls",
+      "movement": "pull",
+      "primary": {
+        "biceps": 1.0,
+        "brachialis": 0.9
+      },
+      "secondary": {
+        "brachioradialis": 0.58
+      },
+      "tertiary": {
+        "forearmFlexors": 0.36
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000018": {
+      "name": "Standing Reverse Curls",
+      "movement": "pull",
+      "primary": {
+        "brachioradialis": 1.0,
+        "brachialis": 0.94
+      },
+      "secondary": {
+        "forearmExtensors": 0.76,
+        "biceps": 0.6
+      },
+      "tertiary": {},
+      "stabilizer": {
+        "frontDelts": 0.18
+      }
+    },
+    "00000000-0000-0000-0001-000000000019": {
+      "name": "Seated Reverse Curls",
+      "movement": "pull",
+      "primary": {
+        "brachioradialis": 1.0,
+        "brachialis": 0.94
+      },
+      "secondary": {
+        "forearmExtensors": 0.74,
+        "biceps": 0.6
+      },
+      "tertiary": {},
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000020": {
+      "name": "Wrist Curls",
+      "movement": "pull",
+      "primary": {
+        "forearmFlexors": 1.0
+      },
+      "secondary": {},
+      "tertiary": {},
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000021": {
+      "name": "Finger Curls",
+      "movement": "pull",
+      "primary": {
+        "forearmFlexors": 1.0
+      },
+      "secondary": {},
+      "tertiary": {},
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000022": {
+      "name": "Reverse Barbell Curls",
+      "movement": "pull",
+      "primary": {
+        "brachioradialis": 1.0,
+        "brachialis": 0.94
+      },
+      "secondary": {
+        "forearmExtensors": 0.76,
+        "biceps": 0.6
+      },
+      "tertiary": {},
+      "stabilizer": {
+        "frontDelts": 0.18
+      }
+    },
+    "00000000-0000-0000-0001-000000000023": {
+      "name": "Tricep Pushdowns",
+      "movement": "push",
+      "primary": {
+        "tricepsLateral": 1.0,
+        "tricepsLong": 0.92
+      },
+      "secondary": {},
+      "tertiary": {},
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000024": {
+      "name": "Reverse Tricep Pushdowns",
+      "movement": "push",
+      "primary": {
+        "tricepsLateral": 1.0,
+        "tricepsLong": 0.86
+      },
+      "secondary": {},
+      "tertiary": {
+        "forearmExtensors": 0.38
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000025": {
+      "name": "Standing Cable Overhead Tricep Extensions",
+      "movement": "push",
+      "primary": {
+        "tricepsLong": 1.0,
+        "tricepsLateral": 0.9
+      },
+      "secondary": {},
+      "tertiary": {},
+      "stabilizer": {
+        "upperAbs": 0.24,
+        "lowerAbs": 0.2
+      }
+    },
+    "00000000-0000-0000-0001-000000000026": {
+      "name": "Lying Barbell Tricep Extensions",
+      "movement": "push",
+      "primary": {
+        "tricepsLong": 1.0,
+        "tricepsLateral": 0.94
+      },
+      "secondary": {},
+      "tertiary": {},
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000027": {
+      "name": "Lying Dumbbell Tricep Extensions",
+      "movement": "push",
+      "primary": {
+        "tricepsLong": 1.0,
+        "tricepsLateral": 0.92
+      },
+      "secondary": {},
+      "tertiary": {},
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000028": {
+      "name": "One-Arm Overhead Dumbbell Tricep Extensions",
+      "movement": "push",
+      "primary": {
+        "tricepsLong": 1.0,
+        "tricepsLateral": 0.86
+      },
+      "secondary": {},
+      "tertiary": {},
+      "stabilizer": {
+        "obliques": 0.15
+      }
+    },
+    "00000000-0000-0000-0001-000000000029": {
+      "name": "Tricep Kickbacks",
+      "movement": "push",
+      "primary": {
+        "tricepsLateral": 1.0,
+        "tricepsLong": 0.88
+      },
+      "secondary": {},
+      "tertiary": {},
+      "stabilizer": {
+        "rearDelts": 0.25,
+        "spinalErectors": 0.18,
+        "lats": 0.16
+      }
+    },
+    "00000000-0000-0000-0001-000000000030": {
+      "name": "Seated Dumbbell Tricep Extensions",
+      "movement": "push",
+      "primary": {
+        "tricepsLong": 1.0,
+        "tricepsLateral": 0.88
+      },
+      "secondary": {},
+      "tertiary": {},
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000031": {
+      "name": "Seated EZ-Bar Tricep Extensions",
+      "movement": "push",
+      "primary": {
+        "tricepsLong": 1.0,
+        "tricepsLateral": 0.9
+      },
+      "secondary": {},
+      "tertiary": {},
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000032": {
+      "name": "Lateral Raises",
+      "movement": "push",
+      "primary": {
+        "sideDelts": 1.0
+      },
+      "secondary": {},
+      "tertiary": {
+        "upperTraps": 0.48,
+        "frontDelts": 0.42,
+        "lowerTraps": 0.36,
+        "serratus": 0.32
+      },
+      "stabilizer": {
+        "forearmExtensors": 0.2
+      }
+    },
+    "00000000-0000-0000-0001-000000000033": {
+      "name": "Dumbbell Flys",
+      "movement": "push",
+      "primary": {
+        "midLowerChest": 1.0
+      },
+      "secondary": {
+        "upperChest": 0.7,
+        "frontDelts": 0.62
+      },
+      "tertiary": {
+        "biceps": 0.4
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000034": {
+      "name": "Side Raises",
+      "movement": "push",
+      "primary": {
+        "sideDelts": 1.0
+      },
+      "secondary": {},
+      "tertiary": {
+        "upperTraps": 0.48,
+        "frontDelts": 0.42,
+        "lowerTraps": 0.36,
+        "serratus": 0.32
+      },
+      "stabilizer": {
+        "forearmExtensors": 0.2
+      }
+    },
+    "00000000-0000-0000-0001-000000000035": {
+      "name": "Bulgarian Split Squats",
+      "movement": "squat",
+      "primary": {
+        "gluteMax": 1.0,
+        "outerQuads": 0.96,
+        "innerQuads": 0.94
+      },
+      "secondary": {
+        "adductors": 0.62,
+        "centralQuads": 0.58
+      },
+      "tertiary": {
+        "upperGlutes": 0.5,
+        "outerHamstrings": 0.42,
+        "innerHamstrings": 0.39
+      },
+      "stabilizer": {
+        "obliques": 0.22,
+        "spinalErectors": 0.2,
+        "soleus": 0.15
+      }
+    },
+    "00000000-0000-0000-0001-000000000036": {
+      "name": "Barbell Shrugs",
+      "movement": "pull",
+      "primary": {
+        "upperTraps": 1.0
+      },
+      "secondary": {
+        "forearmFlexors": 0.66
+      },
+      "tertiary": {
+        "midTraps": 0.46
+      },
+      "stabilizer": {
+        "spinalErectors": 0.22,
+        "rearDelts": 0.15
+      }
+    },
+    "00000000-0000-0000-0001-000000000037": {
+      "name": "High Pulley Lateral Extensions",
+      "movement": "pull",
+      "primary": {
+        "rearDelts": 1.0
+      },
+      "secondary": {
+        "midTraps": 0.68,
+        "rotatorCuff": 0.64
+      },
+      "tertiary": {
+        "lowerTraps": 0.46,
+        "sideDelts": 0.42
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000038": {
+      "name": "Dumbbell Pullovers",
+      "movement": "pull",
+      "primary": {
+        "lats": 1.0,
+        "midLowerChest": 0.9
+      },
+      "secondary": {
+        "tricepsLong": 0.7
+      },
+      "tertiary": {
+        "serratus": 0.48,
+        "midTraps": 0.34
+      },
+      "stabilizer": {
+        "upperAbs": 0.22,
+        "lowerAbs": 0.18
+      }
+    },
+    "00000000-0000-0000-0001-000000000039": {
+      "name": "Standing Calf Raises",
+      "movement": "other",
+      "primary": {
+        "innerCalf": 1.0,
+        "outerCalf": 0.95
+      },
+      "secondary": {
+        "soleus": 0.72
+      },
+      "tertiary": {},
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000040": {
+      "name": "Cable Rows",
+      "movement": "pull",
+      "primary": {
+        "lats": 1.0,
+        "midTraps": 0.92
+      },
+      "secondary": {
+        "rearDelts": 0.66,
+        "biceps": 0.62,
+        "brachialis": 0.58
+      },
+      "tertiary": {
+        "lowerTraps": 0.48,
+        "brachioradialis": 0.46,
+        "rotatorCuff": 0.42,
+        "spinalErectors": 0.4,
+        "forearmFlexors": 0.34
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000041": {
+      "name": "Close Grip Bench Press",
+      "movement": "push",
+      "primary": {
+        "tricepsLateral": 1.0
+      },
+      "secondary": {
+        "midLowerChest": 0.78,
+        "frontDelts": 0.74,
+        "upperChest": 0.62,
+        "tricepsLong": 0.6
+      },
+      "tertiary": {},
+      "stabilizer": {
+        "midTraps": 0.2,
+        "lats": 0.15
+      }
+    },
+    "00000000-0000-0000-0001-000000000042": {
+      "name": "Rear Delt Flys",
+      "movement": "pull",
+      "primary": {
+        "rearDelts": 1.0
+      },
+      "secondary": {
+        "midTraps": 0.64,
+        "rotatorCuff": 0.62
+      },
+      "tertiary": {
+        "lowerTraps": 0.48,
+        "sideDelts": 0.45
+      },
+      "stabilizer": {
+        "spinalErectors": 0.22,
+        "forearmExtensors": 0.14
+      }
+    },
+    "00000000-0000-0000-0001-000000000043": {
+      "name": "Cable Y Raises",
+      "movement": "pull",
+      "primary": {
+        "sideDelts": 1.0
+      },
+      "secondary": {
+        "lowerTraps": 0.74,
+        "rearDelts": 0.62
+      },
+      "tertiary": {
+        "midTraps": 0.52,
+        "upperTraps": 0.46,
+        "rotatorCuff": 0.42,
+        "serratus": 0.4,
+        "frontDelts": 0.34
+      },
+      "stabilizer": {
+        "spinalErectors": 0.18
+      }
+    },
+    "00000000-0000-0000-0001-000000000044": {
+      "name": "Front Squats",
+      "movement": "squat",
+      "primary": {
+        "outerQuads": 1.0,
+        "innerQuads": 0.98,
+        "gluteMax": 0.84
+      },
+      "secondary": {
+        "adductors": 0.57
+      },
+      "tertiary": {
+        "spinalErectors": 0.52,
+        "centralQuads": 0.5,
+        "upperGlutes": 0.38
+      },
+      "stabilizer": {
+        "obliques": 0.25,
+        "midTraps": 0.24,
+        "upperAbs": 0.22,
+        "frontDelts": 0.2,
+        "soleus": 0.18,
+        "lowerAbs": 0.16
+      }
+    },
+    "00000000-0000-0000-0001-000000000045": {
+      "name": "Back Extensions",
+      "movement": "hinge",
+      "primary": {
+        "spinalErectors": 1.0
+      },
+      "secondary": {
+        "outerHamstrings": 0.76,
+        "innerHamstrings": 0.73,
+        "gluteMax": 0.68
+      },
+      "tertiary": {},
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000046": {
+      "name": "Hanging Leg Raises",
+      "movement": "core",
+      "primary": {
+        "lowerAbs": 1.0
+      },
+      "secondary": {
+        "upperAbs": 0.75,
+        "hipFlexors": 0.72,
+        "obliques": 0.62
+      },
+      "tertiary": {
+        "forearmFlexors": 0.44,
+        "centralQuads": 0.4,
+        "lats": 0.33
+      },
+      "stabilizer": {
+        "adductors": 0.2
+      }
+    },
+    "00000000-0000-0000-0001-000000000047": {
+      "name": "Back Presses",
+      "movement": "push",
+      "primary": {
+        "frontDelts": 1.0,
+        "sideDelts": 0.88
+      },
+      "secondary": {
+        "tricepsLateral": 0.74
+      },
+      "tertiary": {
+        "upperTraps": 0.52,
+        "serratus": 0.42,
+        "tricepsLong": 0.4,
+        "lowerTraps": 0.38,
+        "rearDelts": 0.34
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000048": {
+      "name": "Seated Front Presses",
+      "movement": "push",
+      "primary": {
+        "frontDelts": 1.0
+      },
+      "secondary": {
+        "tricepsLateral": 0.76,
+        "sideDelts": 0.66
+      },
+      "tertiary": {
+        "upperChest": 0.5,
+        "upperTraps": 0.48,
+        "serratus": 0.42,
+        "tricepsLong": 0.4,
+        "lowerTraps": 0.36
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000049": {
+      "name": "Seated Dumbbell Presses",
+      "movement": "push",
+      "primary": {
+        "frontDelts": 1.0
+      },
+      "secondary": {
+        "sideDelts": 0.76,
+        "tricepsLateral": 0.66
+      },
+      "tertiary": {
+        "upperTraps": 0.48,
+        "serratus": 0.42,
+        "lowerTraps": 0.4,
+        "upperChest": 0.38,
+        "tricepsLong": 0.36
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000050": {
+      "name": "Arnold Presses",
+      "movement": "push",
+      "primary": {
+        "frontDelts": 1.0
+      },
+      "secondary": {
+        "sideDelts": 0.74,
+        "tricepsLateral": 0.64
+      },
+      "tertiary": {
+        "upperTraps": 0.47,
+        "upperChest": 0.46,
+        "serratus": 0.42,
+        "lowerTraps": 0.38,
+        "tricepsLong": 0.35
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000051": {
+      "name": "Bent Over Lateral Raises",
+      "movement": "pull",
+      "primary": {
+        "rearDelts": 1.0
+      },
+      "secondary": {
+        "midTraps": 0.66,
+        "rotatorCuff": 0.62
+      },
+      "tertiary": {
+        "lowerTraps": 0.48,
+        "sideDelts": 0.46
+      },
+      "stabilizer": {
+        "spinalErectors": 0.26,
+        "forearmExtensors": 0.15
+      }
+    },
+    "00000000-0000-0000-0001-000000000052": {
+      "name": "Alternating Front Raises",
+      "movement": "push",
+      "primary": {
+        "frontDelts": 1.0
+      },
+      "secondary": {
+        "upperChest": 0.58
+      },
+      "tertiary": {
+        "sideDelts": 0.45,
+        "upperTraps": 0.4,
+        "serratus": 0.38
+      },
+      "stabilizer": {
+        "forearmExtensors": 0.18,
+        "obliques": 0.15
+      }
+    },
+    "00000000-0000-0000-0001-000000000053": {
+      "name": "Barbell Front Raises",
+      "movement": "push",
+      "primary": {
+        "frontDelts": 1.0
+      },
+      "secondary": {
+        "upperChest": 0.6
+      },
+      "tertiary": {
+        "upperTraps": 0.43,
+        "sideDelts": 0.41,
+        "serratus": 0.38
+      },
+      "stabilizer": {
+        "spinalErectors": 0.24,
+        "forearmExtensors": 0.19
+      }
+    },
+    "00000000-0000-0000-0001-000000000054": {
+      "name": "Upright Rows",
+      "movement": "pull",
+      "primary": {
+        "sideDelts": 1.0
+      },
+      "secondary": {
+        "upperTraps": 0.76
+      },
+      "tertiary": {
+        "frontDelts": 0.48,
+        "brachioradialis": 0.42,
+        "brachialis": 0.4,
+        "rearDelts": 0.36,
+        "biceps": 0.34,
+        "midTraps": 0.32
+      },
+      "stabilizer": {
+        "forearmFlexors": 0.18,
+        "spinalErectors": 0.15
+      }
+    },
+    "00000000-0000-0000-0001-000000000055": {
+      "name": "Machine Lateral Raises",
+      "movement": "push",
+      "primary": {
+        "sideDelts": 1.0
+      },
+      "secondary": {},
+      "tertiary": {
+        "upperTraps": 0.42,
+        "frontDelts": 0.38,
+        "lowerTraps": 0.34,
+        "serratus": 0.31
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000056": {
+      "name": "Pec Deck Rear Delt Laterals",
+      "movement": "pull",
+      "primary": {
+        "rearDelts": 1.0
+      },
+      "secondary": {
+        "midTraps": 0.62,
+        "rotatorCuff": 0.6
+      },
+      "tertiary": {
+        "sideDelts": 0.48,
+        "lowerTraps": 0.44
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000057": {
+      "name": "Pulley External Arm Rotations",
+      "movement": "pull",
+      "primary": {
+        "rotatorCuff": 1.0
+      },
+      "secondary": {},
+      "tertiary": {
+        "rearDelts": 0.45
+      },
+      "stabilizer": {
+        "midTraps": 0.22
+      }
+    },
+    "00000000-0000-0000-0001-000000000058": {
+      "name": "Low Pulley Bent-Over Lateral Raises",
+      "movement": "pull",
+      "primary": {
+        "rearDelts": 1.0
+      },
+      "secondary": {
+        "midTraps": 0.64,
+        "rotatorCuff": 0.62
+      },
+      "tertiary": {
+        "lowerTraps": 0.47,
+        "sideDelts": 0.44
+      },
+      "stabilizer": {
+        "spinalErectors": 0.25
+      }
+    },
+    "00000000-0000-0000-0001-000000000059": {
+      "name": "Low Pulley Lateral Raises",
+      "movement": "push",
+      "primary": {
+        "sideDelts": 1.0
+      },
+      "secondary": {},
+      "tertiary": {
+        "upperTraps": 0.44,
+        "frontDelts": 0.42,
+        "lowerTraps": 0.36,
+        "serratus": 0.32
+      },
+      "stabilizer": {
+        "forearmExtensors": 0.16,
+        "obliques": 0.14
+      }
+    },
+    "00000000-0000-0000-0001-000000000060": {
+      "name": "One Dumbbell Front Raises",
+      "movement": "push",
+      "primary": {
+        "frontDelts": 1.0
+      },
+      "secondary": {
+        "upperChest": 0.64
+      },
+      "tertiary": {
+        "upperTraps": 0.4,
+        "serratus": 0.38,
+        "sideDelts": 0.36,
+        "biceps": 0.32
+      },
+      "stabilizer": {
+        "spinalErectors": 0.22
+      }
+    },
+    "00000000-0000-0000-0001-000000000061": {
+      "name": "Incline Bench Press",
+      "movement": "push",
+      "primary": {
+        "upperChest": 1.0
+      },
+      "secondary": {
+        "frontDelts": 0.78,
+        "tricepsLateral": 0.72,
+        "midLowerChest": 0.68
+      },
+      "tertiary": {
+        "tricepsLong": 0.42
+      },
+      "stabilizer": {
+        "midTraps": 0.2,
+        "serratus": 0.17
+      }
+    },
+    "00000000-0000-0000-0001-000000000062": {
+      "name": "Decline Bench Press",
+      "movement": "push",
+      "primary": {
+        "midLowerChest": 1.0
+      },
+      "secondary": {
+        "tricepsLateral": 0.76,
+        "frontDelts": 0.62
+      },
+      "tertiary": {
+        "upperChest": 0.48,
+        "tricepsLong": 0.46
+      },
+      "stabilizer": {
+        "midTraps": 0.2,
+        "lats": 0.16
+      }
+    },
+    "00000000-0000-0000-0001-000000000063": {
+      "name": "Machine Bench Press",
+      "movement": "push",
+      "primary": {
+        "midLowerChest": 1.0
+      },
+      "secondary": {
+        "tricepsLateral": 0.74,
+        "frontDelts": 0.72,
+        "upperChest": 0.62
+      },
+      "tertiary": {
+        "tricepsLong": 0.44
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000064": {
+      "name": "Push-Ups",
+      "movement": "push",
+      "primary": {
+        "midLowerChest": 1.0
+      },
+      "secondary": {
+        "tricepsLateral": 0.76,
+        "frontDelts": 0.74,
+        "upperChest": 0.58
+      },
+      "tertiary": {
+        "serratus": 0.48,
+        "tricepsLong": 0.44
+      },
+      "stabilizer": {
+        "upperAbs": 0.26,
+        "lowerAbs": 0.23,
+        "obliques": 0.2
+      }
+    },
+    "00000000-0000-0000-0001-000000000065": {
+      "name": "Dumbbell Bench Press",
+      "movement": "push",
+      "primary": {
+        "midLowerChest": 1.0
+      },
+      "secondary": {
+        "frontDelts": 0.74,
+        "upperChest": 0.66,
+        "tricepsLateral": 0.62
+      },
+      "tertiary": {
+        "tricepsLong": 0.38
+      },
+      "stabilizer": {
+        "midTraps": 0.2
+      }
+    },
+    "00000000-0000-0000-0001-000000000066": {
+      "name": "Incline Dumbbell Presses",
+      "movement": "push",
+      "primary": {
+        "upperChest": 1.0
+      },
+      "secondary": {
+        "frontDelts": 0.78,
+        "midLowerChest": 0.68,
+        "tricepsLateral": 0.6
+      },
+      "tertiary": {
+        "tricepsLong": 0.36
+      },
+      "stabilizer": {
+        "midTraps": 0.2,
+        "serratus": 0.16
+      }
+    },
+    "00000000-0000-0000-0001-000000000067": {
+      "name": "Incline Dumbbell Flys",
+      "movement": "push",
+      "primary": {
+        "upperChest": 1.0
+      },
+      "secondary": {
+        "midLowerChest": 0.72,
+        "frontDelts": 0.66
+      },
+      "tertiary": {
+        "biceps": 0.4
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000068": {
+      "name": "Pec Deck Flys",
+      "movement": "push",
+      "primary": {
+        "midLowerChest": 1.0
+      },
+      "secondary": {
+        "upperChest": 0.72,
+        "frontDelts": 0.57
+      },
+      "tertiary": {
+        "biceps": 0.32
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000069": {
+      "name": "Cable Flys",
+      "movement": "push",
+      "primary": {
+        "midLowerChest": 1.0
+      },
+      "secondary": {
+        "upperChest": 0.62,
+        "frontDelts": 0.6
+      },
+      "tertiary": {
+        "biceps": 0.36,
+        "serratus": 0.34
+      },
+      "stabilizer": {
+        "upperAbs": 0.2,
+        "lowerAbs": 0.17
+      }
+    },
+    "00000000-0000-0000-0001-000000000070": {
+      "name": "Barbell Pullovers",
+      "movement": "pull",
+      "primary": {
+        "lats": 1.0,
+        "midLowerChest": 0.92
+      },
+      "secondary": {
+        "tricepsLong": 0.74
+      },
+      "tertiary": {
+        "serratus": 0.46,
+        "tricepsLateral": 0.36,
+        "midTraps": 0.33
+      },
+      "stabilizer": {
+        "upperAbs": 0.22,
+        "lowerAbs": 0.18
+      }
+    },
+    "00000000-0000-0000-0001-000000000071": {
+      "name": "Chin-Ups",
+      "movement": "pull",
+      "primary": {
+        "lats": 1.0
+      },
+      "secondary": {
+        "biceps": 0.78,
+        "brachialis": 0.66,
+        "midTraps": 0.62
+      },
+      "tertiary": {
+        "rotatorCuff": 0.5,
+        "forearmFlexors": 0.44,
+        "brachioradialis": 0.42,
+        "rearDelts": 0.4,
+        "lowerTraps": 0.38,
+        "midLowerChest": 0.36
+      },
+      "stabilizer": {
+        "upperAbs": 0.24,
+        "lowerAbs": 0.21,
+        "obliques": 0.19,
+        "spinalErectors": 0.16,
+        "tricepsLong": 0.14
+      }
+    },
+    "00000000-0000-0000-0001-000000000072": {
+      "name": "Lat Pull-Downs",
+      "movement": "pull",
+      "primary": {
+        "lats": 1.0
+      },
+      "secondary": {
+        "brachialis": 0.62,
+        "midTraps": 0.6,
+        "biceps": 0.58
+      },
+      "tertiary": {
+        "brachioradialis": 0.48,
+        "rotatorCuff": 0.46,
+        "lowerTraps": 0.44,
+        "rearDelts": 0.4,
+        "forearmFlexors": 0.36
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000073": {
+      "name": "Close Grip Lat Pull-Downs",
+      "movement": "pull",
+      "primary": {
+        "lats": 1.0
+      },
+      "secondary": {
+        "brachialis": 0.66,
+        "biceps": 0.64,
+        "midTraps": 0.58
+      },
+      "tertiary": {
+        "brachioradialis": 0.52,
+        "rotatorCuff": 0.42,
+        "lowerTraps": 0.4,
+        "rearDelts": 0.38,
+        "forearmFlexors": 0.36,
+        "midLowerChest": 0.34
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000074": {
+      "name": "Straight Arm Pull-Downs",
+      "movement": "pull",
+      "primary": {
+        "lats": 1.0
+      },
+      "secondary": {
+        "tricepsLong": 0.62
+      },
+      "tertiary": {
+        "rearDelts": 0.42,
+        "midTraps": 0.38,
+        "midLowerChest": 0.34
+      },
+      "stabilizer": {
+        "upperAbs": 0.26,
+        "lowerAbs": 0.22
+      }
+    },
+    "00000000-0000-0000-0001-000000000075": {
+      "name": "Close Grip Seated Rows",
+      "movement": "pull",
+      "primary": {
+        "lats": 1.0,
+        "midTraps": 0.88
+      },
+      "secondary": {
+        "rearDelts": 0.64,
+        "brachialis": 0.62,
+        "biceps": 0.58
+      },
+      "tertiary": {
+        "brachioradialis": 0.5,
+        "lowerTraps": 0.46,
+        "spinalErectors": 0.4,
+        "rotatorCuff": 0.38,
+        "forearmFlexors": 0.34
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000076": {
+      "name": "Wide Grip Seated Rows",
+      "movement": "pull",
+      "primary": {
+        "midTraps": 1.0,
+        "rearDelts": 0.88
+      },
+      "secondary": {
+        "lats": 0.72,
+        "rotatorCuff": 0.6,
+        "brachialis": 0.58,
+        "biceps": 0.56
+      },
+      "tertiary": {
+        "lowerTraps": 0.5,
+        "brachioradialis": 0.45,
+        "spinalErectors": 0.4,
+        "upperTraps": 0.34,
+        "forearmFlexors": 0.33
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000077": {
+      "name": "Single Arm Dumbbell Rows",
+      "movement": "pull",
+      "primary": {
+        "lats": 1.0,
+        "midTraps": 0.84
+      },
+      "secondary": {
+        "rearDelts": 0.64,
+        "brachialis": 0.6,
+        "biceps": 0.57
+      },
+      "tertiary": {
+        "brachioradialis": 0.48,
+        "lowerTraps": 0.45,
+        "rotatorCuff": 0.42,
+        "forearmFlexors": 0.4
+      },
+      "stabilizer": {
+        "obliques": 0.25,
+        "spinalErectors": 0.22
+      }
+    },
+    "00000000-0000-0000-0001-000000000078": {
+      "name": "Bent Over Dumbbell Rows",
+      "movement": "pull",
+      "primary": {
+        "lats": 1.0,
+        "midTraps": 0.9
+      },
+      "secondary": {
+        "rearDelts": 0.68,
+        "brachialis": 0.6,
+        "biceps": 0.57
+      },
+      "tertiary": {
+        "lowerTraps": 0.5,
+        "spinalErectors": 0.48,
+        "brachioradialis": 0.46,
+        "rotatorCuff": 0.44,
+        "forearmFlexors": 0.38
+      },
+      "stabilizer": {
+        "outerHamstrings": 0.19,
+        "gluteMax": 0.17,
+        "innerHamstrings": 0.16
+      }
+    },
+    "00000000-0000-0000-0001-000000000079": {
+      "name": "Close Grip Upright Rows",
+      "movement": "pull",
+      "primary": {
+        "upperTraps": 1.0,
+        "sideDelts": 0.88
+      },
+      "secondary": {},
+      "tertiary": {
+        "frontDelts": 0.5,
+        "biceps": 0.44,
+        "brachialis": 0.42,
+        "brachioradialis": 0.38,
+        "midTraps": 0.34
+      },
+      "stabilizer": {
+        "forearmFlexors": 0.2,
+        "spinalErectors": 0.16
+      }
+    },
+    "00000000-0000-0000-0001-000000000080": {
+      "name": "T-Bar Rows",
+      "movement": "pull",
+      "primary": {
+        "lats": 1.0,
+        "midTraps": 0.94
+      },
+      "secondary": {
+        "rearDelts": 0.7,
+        "brachialis": 0.62,
+        "biceps": 0.58
+      },
+      "tertiary": {
+        "lowerTraps": 0.52,
+        "spinalErectors": 0.5,
+        "brachioradialis": 0.48,
+        "rotatorCuff": 0.45,
+        "forearmFlexors": 0.42
+      },
+      "stabilizer": {
+        "upperTraps": 0.22,
+        "outerHamstrings": 0.2,
+        "gluteMax": 0.18,
+        "innerHamstrings": 0.17
+      }
+    },
+    "00000000-0000-0000-0001-000000000081": {
+      "name": "Supported T-Bar Rows",
+      "movement": "pull",
+      "primary": {
+        "lats": 1.0,
+        "midTraps": 0.96
+      },
+      "secondary": {
+        "rearDelts": 0.72,
+        "brachialis": 0.62,
+        "biceps": 0.58
+      },
+      "tertiary": {
+        "lowerTraps": 0.5,
+        "brachioradialis": 0.48,
+        "rotatorCuff": 0.46,
+        "forearmFlexors": 0.38
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000082": {
+      "name": "Sumo Deadlifts",
+      "movement": "hinge",
+      "primary": {
+        "gluteMax": 1.0,
+        "spinalErectors": 0.85
+      },
+      "secondary": {
+        "adductors": 0.77,
+        "innerHamstrings": 0.74,
+        "outerHamstrings": 0.72,
+        "forearmFlexors": 0.64,
+        "innerQuads": 0.62,
+        "outerQuads": 0.6,
+        "upperTraps": 0.58
+      },
+      "tertiary": {
+        "lats": 0.48,
+        "midTraps": 0.46,
+        "upperGlutes": 0.4,
+        "centralQuads": 0.32
+      },
+      "stabilizer": {
+        "obliques": 0.25,
+        "upperAbs": 0.2,
+        "lowerAbs": 0.16
+      }
+    },
+    "00000000-0000-0000-0001-000000000083": {
+      "name": "Trap Bar Deadlifts",
+      "movement": "hinge",
+      "primary": {
+        "gluteMax": 1.0,
+        "spinalErectors": 0.84
+      },
+      "secondary": {
+        "outerQuads": 0.72,
+        "innerQuads": 0.7,
+        "outerHamstrings": 0.68,
+        "innerHamstrings": 0.66,
+        "forearmFlexors": 0.64,
+        "upperTraps": 0.62
+      },
+      "tertiary": {
+        "midTraps": 0.45,
+        "adductors": 0.42,
+        "centralQuads": 0.38,
+        "lats": 0.33
+      },
+      "stabilizer": {
+        "obliques": 0.25,
+        "upperGlutes": 0.22,
+        "upperAbs": 0.2,
+        "lowerAbs": 0.16
+      }
+    },
+    "00000000-0000-0000-0001-000000000084": {
+      "name": "Machine Back Extensions",
+      "movement": "hinge",
+      "primary": {
+        "spinalErectors": 1.0
+      },
+      "secondary": {},
+      "tertiary": {
+        "gluteMax": 0.4,
+        "outerHamstrings": 0.33,
+        "innerHamstrings": 0.31
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000085": {
+      "name": "Dumbbell Shrugs",
+      "movement": "pull",
+      "primary": {
+        "upperTraps": 1.0
+      },
+      "secondary": {
+        "forearmFlexors": 0.62
+      },
+      "tertiary": {
+        "midTraps": 0.45
+      },
+      "stabilizer": {
+        "spinalErectors": 0.15
+      }
+    },
+    "00000000-0000-0000-0001-000000000086": {
+      "name": "Trap Bar Shrugs",
+      "movement": "pull",
+      "primary": {
+        "upperTraps": 1.0
+      },
+      "secondary": {
+        "forearmFlexors": 0.68
+      },
+      "tertiary": {
+        "midTraps": 0.47
+      },
+      "stabilizer": {
+        "spinalErectors": 0.2
+      }
+    },
+    "00000000-0000-0000-0001-000000000087": {
+      "name": "Machine Shrugs",
+      "movement": "pull",
+      "primary": {
+        "upperTraps": 1.0
+      },
+      "secondary": {
+        "forearmFlexors": 0.58
+      },
+      "tertiary": {
+        "midTraps": 0.44
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000088": {
+      "name": "High Pulley Neck Pulls",
+      "movement": "pull",
+      "primary": {
+        "frontSideNeck": 1.0
+      },
+      "secondary": {},
+      "tertiary": {},
+      "stabilizer": {
+        "upperAbs": 0.18,
+        "lowerAbs": 0.15
+      }
+    },
+    "00000000-0000-0000-0001-000000000089": {
+      "name": "High Pulley Neck Extensions",
+      "movement": "push",
+      "primary": {
+        "rearNeck": 1.0
+      },
+      "secondary": {
+        "upperTraps": 0.6
+      },
+      "tertiary": {},
+      "stabilizer": {
+        "spinalErectors": 0.22
+      }
+    },
+    "00000000-0000-0000-0001-000000000090": {
+      "name": "Dumbbell Squats",
+      "movement": "squat",
+      "primary": {
+        "outerQuads": 1.0,
+        "innerQuads": 0.96,
+        "gluteMax": 0.86
+      },
+      "secondary": {},
+      "tertiary": {
+        "adductors": 0.5,
+        "centralQuads": 0.48,
+        "forearmFlexors": 0.46,
+        "spinalErectors": 0.42,
+        "upperGlutes": 0.38
+      },
+      "stabilizer": {
+        "upperTraps": 0.27,
+        "obliques": 0.2
+      }
+    },
+    "00000000-0000-0000-0001-000000000091": {
+      "name": "Power Squats",
+      "movement": "squat",
+      "primary": {
+        "outerQuads": 1.0,
+        "innerQuads": 0.98,
+        "gluteMax": 0.94,
+        "adductors": 0.84
+      },
+      "secondary": {},
+      "tertiary": {
+        "spinalErectors": 0.5,
+        "centralQuads": 0.48,
+        "upperGlutes": 0.45
+      },
+      "stabilizer": {
+        "obliques": 0.24,
+        "upperAbs": 0.2,
+        "outerHamstrings": 0.19,
+        "innerHamstrings": 0.17,
+        "lowerAbs": 0.16
+      }
+    },
+    "00000000-0000-0000-0001-000000000092": {
+      "name": "Hack Squats",
+      "movement": "squat",
+      "primary": {
+        "outerQuads": 1.0,
+        "innerQuads": 0.98
+      },
+      "secondary": {
+        "gluteMax": 0.68
+      },
+      "tertiary": {
+        "centralQuads": 0.52,
+        "adductors": 0.48
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000093": {
+      "name": "Leg Press",
+      "movement": "squat",
+      "primary": {
+        "outerQuads": 1.0,
+        "innerQuads": 0.97
+      },
+      "secondary": {
+        "gluteMax": 0.7
+      },
+      "tertiary": {
+        "adductors": 0.5,
+        "centralQuads": 0.48
+      },
+      "stabilizer": {
+        "outerHamstrings": 0.18,
+        "innerHamstrings": 0.16
+      }
+    },
+    "00000000-0000-0000-0001-000000000094": {
+      "name": "Box Squats",
+      "movement": "squat",
+      "primary": {
+        "gluteMax": 1.0,
+        "outerQuads": 0.92,
+        "innerQuads": 0.9
+      },
+      "secondary": {
+        "adductors": 0.66,
+        "spinalErectors": 0.6
+      },
+      "tertiary": {
+        "centralQuads": 0.46,
+        "upperGlutes": 0.42,
+        "outerHamstrings": 0.4,
+        "innerHamstrings": 0.37
+      },
+      "stabilizer": {
+        "obliques": 0.24,
+        "upperAbs": 0.2,
+        "lowerAbs": 0.16
+      }
+    },
+    "00000000-0000-0000-0001-000000000095": {
+      "name": "Leg Extensions",
+      "movement": "squat",
+      "primary": {
+        "centralQuads": 1.0,
+        "outerQuads": 0.93,
+        "innerQuads": 0.9
+      },
+      "secondary": {},
+      "tertiary": {},
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000096": {
+      "name": "Lying Leg Curls",
+      "movement": "hinge",
+      "primary": {
+        "innerHamstrings": 1.0,
+        "outerHamstrings": 0.94
+      },
+      "secondary": {},
+      "tertiary": {
+        "innerCalf": 0.38,
+        "outerCalf": 0.35
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000097": {
+      "name": "Seated Leg Curls",
+      "movement": "hinge",
+      "primary": {
+        "innerHamstrings": 1.0,
+        "outerHamstrings": 0.96
+      },
+      "secondary": {},
+      "tertiary": {
+        "innerCalf": 0.4,
+        "outerCalf": 0.37
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000098": {
+      "name": "Good Mornings",
+      "movement": "hinge",
+      "primary": {
+        "outerHamstrings": 1.0,
+        "innerHamstrings": 0.95,
+        "spinalErectors": 0.92,
+        "gluteMax": 0.85
+      },
+      "secondary": {},
+      "tertiary": {
+        "adductors": 0.42
+      },
+      "stabilizer": {
+        "obliques": 0.22
+      }
+    },
+    "00000000-0000-0000-0001-000000000099": {
+      "name": "Cable Hip Adductions",
+      "movement": "other",
+      "primary": {
+        "adductors": 1.0
+      },
+      "secondary": {},
+      "tertiary": {},
+      "stabilizer": {
+        "upperGlutes": 0.24,
+        "obliques": 0.14
+      }
+    },
+    "00000000-0000-0000-0001-000000000100": {
+      "name": "Seated Machine Hip Adductions",
+      "movement": "other",
+      "primary": {
+        "adductors": 1.0
+      },
+      "secondary": {},
+      "tertiary": {},
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000101": {
+      "name": "Standing Machine Calf Raises",
+      "movement": "other",
+      "primary": {
+        "innerCalf": 1.0,
+        "outerCalf": 0.94
+      },
+      "secondary": {
+        "soleus": 0.7
+      },
+      "tertiary": {},
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000102": {
+      "name": "Donkey Calf Raises",
+      "movement": "other",
+      "primary": {
+        "innerCalf": 1.0,
+        "outerCalf": 0.96
+      },
+      "secondary": {
+        "soleus": 0.68
+      },
+      "tertiary": {},
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000103": {
+      "name": "Seated Machine Calf Raises",
+      "movement": "other",
+      "primary": {
+        "soleus": 1.0
+      },
+      "secondary": {},
+      "tertiary": {
+        "innerCalf": 0.4,
+        "outerCalf": 0.36
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000104": {
+      "name": "Barbell Lunges",
+      "movement": "squat",
+      "primary": {
+        "gluteMax": 1.0,
+        "outerQuads": 0.95,
+        "innerQuads": 0.93
+      },
+      "secondary": {
+        "adductors": 0.6,
+        "centralQuads": 0.57
+      },
+      "tertiary": {
+        "upperGlutes": 0.45,
+        "outerHamstrings": 0.42,
+        "innerHamstrings": 0.39,
+        "spinalErectors": 0.34
+      },
+      "stabilizer": {
+        "obliques": 0.22,
+        "soleus": 0.16
+      }
+    },
+    "00000000-0000-0000-0001-000000000105": {
+      "name": "Dumbbell Lunges",
+      "movement": "squat",
+      "primary": {
+        "gluteMax": 1.0,
+        "outerQuads": 0.95,
+        "innerQuads": 0.93
+      },
+      "secondary": {
+        "adductors": 0.6,
+        "centralQuads": 0.57
+      },
+      "tertiary": {
+        "upperGlutes": 0.46,
+        "outerHamstrings": 0.42,
+        "forearmFlexors": 0.4,
+        "innerHamstrings": 0.38
+      },
+      "stabilizer": {
+        "upperTraps": 0.24,
+        "obliques": 0.22,
+        "spinalErectors": 0.2,
+        "soleus": 0.16
+      }
+    },
+    "00000000-0000-0000-0001-000000000106": {
+      "name": "Cable Kickbacks",
+      "movement": "other",
+      "primary": {
+        "gluteMax": 1.0
+      },
+      "secondary": {},
+      "tertiary": {
+        "outerHamstrings": 0.5,
+        "innerHamstrings": 0.47,
+        "upperGlutes": 0.4
+      },
+      "stabilizer": {
+        "spinalErectors": 0.22,
+        "obliques": 0.14
+      }
+    },
+    "00000000-0000-0000-0001-000000000107": {
+      "name": "Machine Hip Extensions",
+      "movement": "hinge",
+      "primary": {
+        "gluteMax": 1.0
+      },
+      "secondary": {
+        "outerHamstrings": 0.62,
+        "innerHamstrings": 0.58
+      },
+      "tertiary": {
+        "upperGlutes": 0.33
+      },
+      "stabilizer": {
+        "spinalErectors": 0.2
+      }
+    },
+    "00000000-0000-0000-0001-000000000108": {
+      "name": "Glute Bridges",
+      "movement": "hinge",
+      "primary": {
+        "gluteMax": 1.0
+      },
+      "secondary": {},
+      "tertiary": {
+        "outerHamstrings": 0.52,
+        "innerHamstrings": 0.49,
+        "upperGlutes": 0.42
+      },
+      "stabilizer": {
+        "spinalErectors": 0.22
+      }
+    },
+    "00000000-0000-0000-0001-000000000109": {
+      "name": "Cable Hip Abductions",
+      "movement": "other",
+      "primary": {
+        "upperGlutes": 1.0
+      },
+      "secondary": {},
+      "tertiary": {
+        "gluteMax": 0.45,
+        "hipFlexors": 0.36
+      },
+      "stabilizer": {
+        "obliques": 0.18
+      }
+    },
+    "00000000-0000-0000-0001-000000000110": {
+      "name": "Standing Machine Hip Abductions",
+      "movement": "other",
+      "primary": {
+        "upperGlutes": 1.0
+      },
+      "secondary": {},
+      "tertiary": {
+        "gluteMax": 0.42,
+        "hipFlexors": 0.34
+      },
+      "stabilizer": {
+        "obliques": 0.15
+      }
+    },
+    "00000000-0000-0000-0001-000000000111": {
+      "name": "Seated Machine Hip Abductions",
+      "movement": "other",
+      "primary": {
+        "upperGlutes": 1.0
+      },
+      "secondary": {
+        "gluteMax": 0.58
+      },
+      "tertiary": {
+        "hipFlexors": 0.32
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000112": {
+      "name": "Crunches",
+      "movement": "core",
+      "primary": {
+        "upperAbs": 1.0
+      },
+      "secondary": {
+        "lowerAbs": 0.7,
+        "obliques": 0.57
+      },
+      "tertiary": {},
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000113": {
+      "name": "Sit-Ups",
+      "movement": "core",
+      "primary": {
+        "upperAbs": 1.0
+      },
+      "secondary": {
+        "lowerAbs": 0.78,
+        "hipFlexors": 0.66,
+        "obliques": 0.62
+      },
+      "tertiary": {
+        "centralQuads": 0.36
+      },
+      "stabilizer": {
+        "adductors": 0.16
+      }
+    },
+    "00000000-0000-0000-0001-000000000114": {
+      "name": "Cable Crunches",
+      "movement": "core",
+      "primary": {
+        "upperAbs": 1.0
+      },
+      "secondary": {
+        "lowerAbs": 0.76,
+        "obliques": 0.6
+      },
+      "tertiary": {},
+      "stabilizer": {
+        "lats": 0.15
+      }
+    },
+    "00000000-0000-0000-0001-000000000115": {
+      "name": "Machine Crunches",
+      "movement": "core",
+      "primary": {
+        "upperAbs": 1.0
+      },
+      "secondary": {
+        "lowerAbs": 0.74,
+        "obliques": 0.57
+      },
+      "tertiary": {
+        "hipFlexors": 0.34
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000116": {
+      "name": "Leg Raises",
+      "movement": "core",
+      "primary": {
+        "lowerAbs": 1.0
+      },
+      "secondary": {
+        "hipFlexors": 0.78,
+        "upperAbs": 0.7,
+        "obliques": 0.56
+      },
+      "tertiary": {
+        "centralQuads": 0.42
+      },
+      "stabilizer": {
+        "adductors": 0.18
+      }
+    },
+    "00000000-0000-0000-0001-000000000117": {
+      "name": "Dumbbell Side Bends",
+      "movement": "core",
+      "primary": {
+        "obliques": 1.0
+      },
+      "secondary": {},
+      "tertiary": {
+        "spinalErectors": 0.45,
+        "upperAbs": 0.34,
+        "lowerAbs": 0.31
+      },
+      "stabilizer": {
+        "forearmFlexors": 0.22
+      }
+    },
+    "00000000-0000-0000-0001-000000000118": {
+      "name": "Machine Torso Rotations",
+      "movement": "core",
+      "primary": {
+        "obliques": 1.0
+      },
+      "secondary": {},
+      "tertiary": {
+        "spinalErectors": 0.34
+      },
+      "stabilizer": {
+        "upperAbs": 0.22,
+        "lowerAbs": 0.2
+      }
+    },
+    "00000000-0000-0000-0001-000000000119": {
+      "name": "Face Pulls",
+      "movement": "pull",
+      "primary": {
+        "rearDelts": 1.0,
+        "midTraps": 0.88
+      },
+      "secondary": {
+        "rotatorCuff": 0.76,
+        "lowerTraps": 0.58
+      },
+      "tertiary": {
+        "sideDelts": 0.46,
+        "upperTraps": 0.4
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000120": {
+      "name": "Pendlay Rows",
+      "movement": "pull",
+      "primary": {
+        "midTraps": 1.0,
+        "lats": 0.95
+      },
+      "secondary": {
+        "rearDelts": 0.74,
+        "brachialis": 0.6,
+        "biceps": 0.57
+      },
+      "tertiary": {
+        "spinalErectors": 0.52,
+        "lowerTraps": 0.5,
+        "rotatorCuff": 0.48,
+        "brachioradialis": 0.46,
+        "forearmFlexors": 0.4
+      },
+      "stabilizer": {
+        "upperTraps": 0.23,
+        "outerHamstrings": 0.22,
+        "gluteMax": 0.2,
+        "innerHamstrings": 0.19,
+        "obliques": 0.14
+      }
+    },
+    "00000000-0000-0000-0001-000000000121": {
+      "name": "EZ-Bar Curls",
+      "movement": "pull",
+      "primary": {
+        "biceps": 1.0,
+        "brachialis": 0.87
+      },
+      "secondary": {
+        "brachioradialis": 0.64
+      },
+      "tertiary": {
+        "forearmFlexors": 0.38
+      },
+      "stabilizer": {
+        "frontDelts": 0.2,
+        "spinalErectors": 0.13
+      }
+    },
+    "00000000-0000-0000-0001-000000000122": {
+      "name": "Spider Curls",
+      "movement": "pull",
+      "primary": {
+        "biceps": 1.0,
+        "brachialis": 0.88
+      },
+      "secondary": {
+        "brachioradialis": 0.57
+      },
+      "tertiary": {
+        "forearmFlexors": 0.35
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000123": {
+      "name": "Hip Thrusts",
+      "movement": "hinge",
+      "primary": {
+        "gluteMax": 1.0
+      },
+      "secondary": {},
+      "tertiary": {
+        "outerHamstrings": 0.5,
+        "upperGlutes": 0.48,
+        "innerHamstrings": 0.46,
+        "outerQuads": 0.38,
+        "innerQuads": 0.36,
+        "adductors": 0.32
+      },
+      "stabilizer": {
+        "spinalErectors": 0.22
+      }
+    },
+    "00000000-0000-0000-0001-000000000124": {
+      "name": "Goblet Squats",
+      "movement": "squat",
+      "primary": {
+        "outerQuads": 1.0,
+        "innerQuads": 0.98,
+        "gluteMax": 0.84
+      },
+      "secondary": {
+        "adductors": 0.56
+      },
+      "tertiary": {
+        "centralQuads": 0.52,
+        "spinalErectors": 0.42,
+        "upperGlutes": 0.38
+      },
+      "stabilizer": {
+        "obliques": 0.22,
+        "biceps": 0.18,
+        "frontDelts": 0.15
+      }
+    },
+    "00000000-0000-0000-0001-000000000125": {
+      "name": "Step-Ups",
+      "movement": "squat",
+      "primary": {
+        "gluteMax": 1.0,
+        "outerQuads": 0.95,
+        "innerQuads": 0.93
+      },
+      "secondary": {},
+      "tertiary": {
+        "upperGlutes": 0.52,
+        "centralQuads": 0.48,
+        "adductors": 0.44,
+        "outerHamstrings": 0.4,
+        "innerHamstrings": 0.37
+      },
+      "stabilizer": {
+        "soleus": 0.22,
+        "obliques": 0.2,
+        "innerCalf": 0.19,
+        "spinalErectors": 0.18,
+        "outerCalf": 0.17
+      }
+    },
+    "00000000-0000-0000-0001-000000000126": {
+      "name": "Ab Wheel Rollouts",
+      "movement": "core",
+      "primary": {
+        "upperAbs": 1.0,
+        "lowerAbs": 0.96
+      },
+      "secondary": {
+        "obliques": 0.74
+      },
+      "tertiary": {
+        "lats": 0.48,
+        "tricepsLong": 0.36
+      },
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000127": {
+      "name": "Pallof Press",
+      "movement": "core",
+      "primary": {
+        "obliques": 1.0
+      },
+      "secondary": {},
+      "tertiary": {
+        "upperAbs": 0.36,
+        "lowerAbs": 0.33
+      },
+      "stabilizer": {
+        "spinalErectors": 0.22,
+        "upperGlutes": 0.2,
+        "frontDelts": 0.15,
+        "midLowerChest": 0.13
+      }
+    },
+    "00000000-0000-0000-0001-000000000128": {
+      "name": "Cable Woodchops",
+      "movement": "core",
+      "primary": {
+        "obliques": 1.0
+      },
+      "secondary": {},
+      "tertiary": {
+        "upperAbs": 0.42,
+        "lowerAbs": 0.38,
+        "serratus": 0.36,
+        "lats": 0.34,
+        "frontDelts": 0.31
+      },
+      "stabilizer": {
+        "gluteMax": 0.22,
+        "spinalErectors": 0.2,
+        "upperGlutes": 0.18
+      }
+    },
+    "00000000-0000-0000-0001-000000000129": {
+      "name": "Power Cleans",
+      "movement": "hinge",
+      "primary": {
+        "gluteMax": 1.0,
+        "outerQuads": 0.92,
+        "innerQuads": 0.9
+      },
+      "secondary": {
+        "upperTraps": 0.77,
+        "spinalErectors": 0.74,
+        "outerHamstrings": 0.67,
+        "innerHamstrings": 0.64,
+        "forearmFlexors": 0.57
+      },
+      "tertiary": {
+        "centralQuads": 0.5,
+        "midTraps": 0.48,
+        "innerCalf": 0.46,
+        "sideDelts": 0.44,
+        "outerCalf": 0.43,
+        "soleus": 0.4
+      },
+      "stabilizer": {
+        "obliques": 0.25,
+        "upperAbs": 0.2,
+        "lowerAbs": 0.16
+      }
+    },
+    "00000000-0000-0000-0001-000000000130": {
+      "name": "Farmer's Carries",
+      "movement": "other",
+      "primary": {
+        "forearmFlexors": 1.0,
+        "upperTraps": 0.9
+      },
+      "secondary": {
+        "obliques": 0.62,
+        "midTraps": 0.58,
+        "spinalErectors": 0.56
+      },
+      "tertiary": {
+        "upperGlutes": 0.46,
+        "soleus": 0.42,
+        "innerCalf": 0.4,
+        "outerCalf": 0.38
+      },
+      "stabilizer": {
+        "upperAbs": 0.27,
+        "lowerAbs": 0.25
+      }
+    },
+    "00000000-0000-0000-0001-000000000131": {
+      "name": "Cable Lateral Raises",
+      "movement": "push",
+      "primary": {
+        "sideDelts": 1.0
+      },
+      "secondary": {},
+      "tertiary": {
+        "upperTraps": 0.44,
+        "frontDelts": 0.42,
+        "lowerTraps": 0.36,
+        "serratus": 0.32
+      },
+      "stabilizer": {
+        "forearmExtensors": 0.16,
+        "obliques": 0.14
+      }
+    },
+    "00000000-0000-0000-0001-000000000132": {
+      "name": "Landmine Press",
+      "movement": "push",
+      "primary": {
+        "frontDelts": 1.0
+      },
+      "secondary": {
+        "upperChest": 0.76,
+        "tricepsLateral": 0.7
+      },
+      "tertiary": {
+        "serratus": 0.52,
+        "upperTraps": 0.4,
+        "tricepsLong": 0.38,
+        "sideDelts": 0.35
+      },
+      "stabilizer": {
+        "obliques": 0.27,
+        "upperAbs": 0.2,
+        "lowerAbs": 0.17
+      }
+    },
+    "00000000-0000-0000-0001-000000000133": {
+      "name": "Prone Y Raises",
+      "movement": "pull",
+      "primary": {
+        "lowerTraps": 1.0
+      },
+      "secondary": {
+        "midTraps": 0.78,
+        "rearDelts": 0.62,
+        "rotatorCuff": 0.58
+      },
+      "tertiary": {
+        "upperTraps": 0.5,
+        "sideDelts": 0.46
+      },
+      "stabilizer": {
+        "spinalErectors": 0.2
+      }
+    },
+    "00000000-0000-0000-0001-000000000134": {
+      "name": "Scapular Push-Ups",
+      "movement": "push",
+      "primary": {
+        "serratus": 1.0
+      },
+      "secondary": {},
+      "tertiary": {},
+      "stabilizer": {
+        "upperAbs": 0.26,
+        "lowerAbs": 0.23,
+        "obliques": 0.2,
+        "frontDelts": 0.18
+      }
+    },
+    "00000000-0000-0000-0001-000000000135": {
+      "name": "Cable Hip Flexions",
+      "movement": "other",
+      "primary": {
+        "hipFlexors": 1.0
+      },
+      "secondary": {
+        "centralQuads": 0.6
+      },
+      "tertiary": {
+        "adductors": 0.34
+      },
+      "stabilizer": {
+        "lowerAbs": 0.24,
+        "upperGlutes": 0.22,
+        "upperAbs": 0.2,
+        "obliques": 0.18
+      }
+    },
+    "00000000-0000-0000-0001-000000000136": {
+      "name": "Reverse Wrist Curls",
+      "movement": "pull",
+      "primary": {
+        "forearmExtensors": 1.0
+      },
+      "secondary": {},
+      "tertiary": {},
+      "stabilizer": {}
+    },
+    "00000000-0000-0000-0001-000000000137": {
+      "name": "Tibialis Raises",
+      "movement": "other",
+      "primary": {
+        "tibialis": 1.0
+      },
+      "secondary": {},
+      "tertiary": {},
+      "stabilizer": {}
+    }
+  }
+}

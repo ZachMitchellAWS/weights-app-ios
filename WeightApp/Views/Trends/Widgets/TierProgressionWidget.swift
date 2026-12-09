@@ -144,6 +144,9 @@ struct TierProgressionWidget: View {
 
     // MARK: - Chart
 
+    /// Thin wrapper over `TierProgressionChart`, which is where the bands and the y domain now
+    /// live — see that file for why they moved. Kept as a function so the two call sites below
+    /// read unchanged.
     private func tierChart(
         dataPoints: [TrendsCalculator.OneRMDataPoint],
         exercise: String,
@@ -153,167 +156,16 @@ struct TierProgressionWidget: View {
         fakeBandOpacity: Double? = nil,
         lineColor: Color? = nil
     ) -> some View {
-        let bands = tierBands(
-            exercise: exercise,
-            bw: bw,
-            userSex: userSex,
+        TierProgressionChart(
             dataPoints: dataPoints,
-            showAllTiers: showAllTiers
+            exerciseName: exercise,
+            bodyweight: bw,
+            sex: userSex,
+            currentTier: currentTier,
+            showAllTiers: showAllTiers,
+            fakeBandOpacity: fakeBandOpacity,
+            lineColor: lineColor
         )
-        let yDomain = yDomain(dataPoints: dataPoints, bands: bands)
-        let resolvedLineColor = lineColor ?? currentTier.color
-        let activeTier: StrengthTier = showAllTiers ? .advanced : currentTier
-
-        return Chart {
-            // Progression line
-            ForEach(dataPoints) { point in
-                LineMark(
-                    x: .value("Date", point.date),
-                    y: .value("e1RM", point.value)
-                )
-                .foregroundStyle(resolvedLineColor)
-                .interpolationMethod(.linear)
-                .lineStyle(StrokeStyle(lineWidth: 2))
-
-                if point.isPR {
-                    PointMark(
-                        x: .value("Date", point.date),
-                        y: .value("e1RM", point.value)
-                    )
-                    .foregroundStyle(Color.setPR)
-                    .symbolSize(60)
-                }
-            }
-        }
-        .chartYScale(domain: yDomain)
-        .chartXAxis {
-            AxisMarks(values: .stride(by: .weekOfYear)) { _ in
-                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
-                    .foregroundStyle(Color.white.opacity(0.08))
-                AxisValueLabel(format: .dateTime.month(.abbreviated).day())
-                    .font(.inter(size: 9))
-                    .foregroundStyle(Color.white.opacity(0.5))
-            }
-        }
-        .chartYAxis {
-            AxisMarks(position: .trailing) { _ in
-                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
-                    .foregroundStyle(Color.white.opacity(0.08))
-                AxisValueLabel()
-                    .font(.inter(size: 9))
-                    .foregroundStyle(Color.white.opacity(0.4))
-            }
-        }
-        .chartBackground { proxy in
-            GeometryReader { geo in
-                let plotArea = geo[proxy.plotFrame!]
-                ForEach(bands, id: \.tier) { band in
-                    let bandMin = max(band.minLbs, yDomain.lowerBound)
-                    let bandMax = min(band.maxLbs, yDomain.upperBound)
-                    if bandMax > bandMin {
-                        let yTop = proxy.position(forY: bandMax) ?? 0
-                        let yBot = proxy.position(forY: bandMin) ?? 0
-                        let height = yBot - yTop
-
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(band.tier.color.opacity(
-                                fakeBandOpacity ?? (band.tier == activeTier ? 0.15 : 0.08)
-                            ))
-                            .frame(width: plotArea.width, height: height)
-                            .position(x: plotArea.midX, y: yTop + height / 2)
-                    }
-                }
-            }
-        }
-        .chartOverlay { proxy in
-            GeometryReader { geo in
-                let plotArea = geo[proxy.plotFrame!]
-                ForEach(bands, id: \.tier) { band in
-                    let bandMin = max(band.minLbs, yDomain.lowerBound)
-                    let bandMax = min(band.maxLbs, yDomain.upperBound)
-                    if bandMax > bandMin {
-                        let yTop = proxy.position(forY: bandMax) ?? 0
-                        let yBot = proxy.position(forY: bandMin) ?? 0
-                        let midY = (yTop + yBot) / 2
-
-                        Text(band.tier.title)
-                            .font(.system(size: 8, weight: .medium))
-                            .foregroundStyle(band.tier.color.opacity(0.6))
-                            .position(
-                                x: plotArea.maxX - 30,
-                                y: midY
-                            )
-                    }
-                }
-            }
-        }
-        .frame(height: 180)
-        .clipShape(Rectangle())
-    }
-
-    // MARK: - Tier Band Computation
-
-    private struct TierBand {
-        let tier: StrengthTier
-        let minLbs: Double
-        let maxLbs: Double
-    }
-
-    private func tierBands(
-        exercise: String,
-        bw: Double,
-        userSex: BiologicalSex,
-        dataPoints: [TrendsCalculator.OneRMDataPoint],
-        showAllTiers: Bool
-    ) -> [TierBand] {
-        guard let sexThresholds = StrengthTierData.thresholds[exercise]?[userSex] else { return [] }
-
-        let activeTiers: [StrengthTier]
-        if showAllTiers {
-            activeTiers = StrengthTier.allCases.filter { $0 != .none }
-        } else {
-            // Show tiers from novice through one tier above current
-            let current = currentTier
-            let ceiling = current.next ?? current
-            activeTiers = StrengthTier.allCases.filter { $0 != .none && $0 <= ceiling }
-        }
-
-        return activeTiers.compactMap { tier in
-            guard let threshold = sexThresholds[tier] else { return nil }
-            let minLbs: Double
-            if threshold.isAbsolute {
-                minLbs = threshold.min
-            } else {
-                minLbs = threshold.min * bw
-            }
-
-            let maxLbs: Double
-            if let maxVal = threshold.max {
-                maxLbs = threshold.isAbsolute ? maxVal : maxVal * bw
-            } else {
-                // Unbounded top tier — will be capped to yDomain ceiling
-                maxLbs = .greatestFiniteMagnitude
-            }
-
-            return TierBand(tier: tier, minLbs: minLbs, maxLbs: maxLbs)
-        }
-    }
-
-    private func yDomain(
-        dataPoints: [TrendsCalculator.OneRMDataPoint],
-        bands: [TierBand]
-    ) -> ClosedRange<Double> {
-        let dataValues = dataPoints.map(\.value)
-        let dataMin = dataValues.min() ?? 0
-        let dataMax = dataValues.max() ?? 100
-
-        let bandMin = bands.map(\.minLbs).min() ?? dataMin
-        let bandMax = bands.map { $0.maxLbs == .greatestFiniteMagnitude ? dataMax : $0.maxLbs }.max() ?? dataMax
-
-        let floor = min(dataMin, bandMin) * 0.95
-        let ceiling = max(dataMax, bandMax) * 1.05
-
-        return floor...ceiling
     }
 
     // MARK: - Fake Data (locked state)

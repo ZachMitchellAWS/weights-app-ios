@@ -965,22 +965,102 @@ class SyncService: ObservableObject {
         let dto = Estimated1RMDTO(from: estimated1RM)
         do {
             _ = try await APIService.shared.createEstimated1RM([dto])
+            retryQueue.removePendingEstimated1RMOperation(estimated1RMId: estimated1RM.id)
         } catch {
             SyncLogger.sync.error("Failed to sync estimated 1RM: \(error.localizedDescription)")
+            // Previously this logged and gave up, so a PR set offline never reached the server
+            // and nothing ever noticed. The phone stayed right — `currentE1RMLocalCache` is
+            // rebuilt from local rows each launch — while session generation and insights, which
+            // read these rows server-side, worked from a history with holes in it.
+            retryQueue.addPendingEstimated1RMCreate(
+                estimated1RMId: estimated1RM.id,
+                liftSetId: estimated1RM.setId
+            )
         }
     }
 
     func deleteEstimated1RM(estimated1RMId: UUID, liftSetId: UUID) async {
         do {
             _ = try await APIService.shared.deleteEstimated1RM(liftSetIds: [liftSetId])
+            retryQueue.removePendingEstimated1RMOperation(estimated1RMId: estimated1RMId)
         } catch {
             SyncLogger.sync.error("Failed to delete estimated 1RM: \(error.localizedDescription)")
+            retryQueue.addPendingEstimated1RMDelete(
+                estimated1RMId: estimated1RMId,
+                liftSetId: liftSetId
+            )
         }
     }
 
+    /// Drains the estimated-1RM retry queue.
+    ///
+    /// This body used to be empty, under the comment "handled via lift set retry queue since
+    /// deletes use liftSetId as the key". Half of that was true: deletes DO key on `liftSetId`.
+    /// The other half was not — `processLiftSetRetryQueue` re-pushes only the LiftSet, never the
+    /// e1RM, and the backend does not cascade. The whole queue API already existed and had zero
+    /// callers; only these call sites were missing.
+    ///
+    /// Shaped to match `processLiftSetRetryQueue` directly above, deliberately: two queues that
+    /// do the same job in different shapes is how the next one of these gets missed.
     func processEstimated1RMRetryQueue() async {
-        // Estimated 1RM retry operations are handled via lift set retry queue
-        // since deletes use liftSetId as the key
+        guard let context = modelContext else { return }
+
+        for operation in retryQueue.getPendingEstimated1RMOperations() {
+            switch operation.operationType {
+            case .upsert:
+                // GUARD AGAINST RESURRECTION. The backend's delete is
+                // `SET deleted = :deleted` on the existing item, but its create is a bare
+                // `put_item` carrying no `deleted` key — which replaces the whole item and
+                // drops the flag — and its read treats an absent flag as not-deleted. So a
+                // create queued before a delete and flushed after it would silently bring the
+                // record back. Dropping the queue entry when the local row is gone OR
+                // soft-deleted is what makes that impossible.
+                guard let estimated1RM = fetchEstimated1RM(by: operation.estimated1RMId, context: context),
+                      !estimated1RM.deleted else {
+                    retryQueue.removePendingEstimated1RMOperation(estimated1RMId: operation.estimated1RMId)
+                    continue
+                }
+
+                do {
+                    _ = try await APIService.shared.createEstimated1RM([Estimated1RMDTO(from: estimated1RM)])
+                    retryQueue.removePendingEstimated1RMOperation(estimated1RMId: operation.estimated1RMId)
+                } catch {
+                    noteEstimated1RMRetryFailure(operation: operation, error: error)
+                }
+
+            case .delete:
+                do {
+                    _ = try await APIService.shared.deleteEstimated1RM(liftSetIds: [operation.liftSetId])
+                    retryQueue.removePendingEstimated1RMOperation(estimated1RMId: operation.estimated1RMId)
+                } catch {
+                    noteEstimated1RMRetryFailure(operation: operation, error: error)
+                }
+            }
+        }
+    }
+
+    /// Counts a failed retry, and reports to Sentry ONLY when that exhausts the budget.
+    ///
+    /// Ordinary failures are expected — offline is the normal case this queue exists for — and
+    /// reporting each one would bury the signal under noise proportional to how often people
+    /// train without signal. Exhaustion is different: at that point the record is genuinely lost
+    /// and nothing will try again, which is exactly the event that would have surfaced this bug
+    /// years ago.
+    private func noteEstimated1RMRetryFailure(
+        operation: PendingEstimated1RMOperation,
+        error: Error
+    ) {
+        let dropped = retryQueue.incrementEstimated1RMRetryCount(for: operation.estimated1RMId)
+        guard dropped else { return }
+
+        SentrySDK.capture(error: error) { scope in
+            scope.setTag(value: "estimated_1rm_retry_exhausted", key: "sync_failure")
+            scope.setContext(value: [
+                "estimated1RMId": operation.estimated1RMId.uuidString,
+                "liftSetId": operation.liftSetId.uuidString,
+                "operation": "\(operation.operationType)"
+            ], key: "estimated_1rm")
+        }
     }
 
     private func fetchEstimated1RM(by id: UUID, context: ModelContext) -> Estimated1RM? {
@@ -1192,6 +1272,97 @@ class SyncService: ObservableObject {
             SyncLogger.sync.error("Failed to delete group \(groupId): \(error.localizedDescription)")
             retryQueue.addPendingGroupDelete(groupId: groupId)
         }
+    }
+
+    /// Queues groups that were just created locally, so they reach the backend.
+    ///
+    /// QUEUED, NOT PUSHED. The caller is `WeightAppApp`'s `.onAppear`, which runs before any
+    /// authentication check — a direct upsert there would fail for a signed-out user and the
+    /// group would never be heard of again. The queue survives that: it is drained on every
+    /// launch once authenticated (`processGroupRetryQueue`), and that drain is gated on nothing
+    /// but `isAuthenticated`.
+    ///
+    /// This is the path by which Your Lifts reaches the 728 existing accounts.
+    /// `createAndSyncDefaultGroups` cannot do it — it lives inside `performInitialSync`, which
+    /// returns immediately once `syncComplete` is set, so it only ever runs at signup.
+    ///
+    /// Safe to call with the same group repeatedly: the queue replaces by id, and the upsert
+    /// itself is keyed on `userId` + `groupId`, so a redundant push overwrites rather than
+    /// duplicating.
+    func queueGroupUpserts(_ groups: [ExerciseGroup]) {
+        guard !groups.isEmpty else { return }
+        guard seedingMayPush else { return }
+        for group in groups {
+            SyncLogger.sync.info("Queuing seeded group for upsert: \(group.name)")
+            retryQueue.addPendingGroupUpsert(groupId: group.groupId)
+        }
+    }
+
+    /// Queues exercises that seeding had to create, so a built-in added in a release reaches
+    /// accounts that already exist.
+    ///
+    /// Without this a new exercise is visible ONLY to fresh installs, silently. The initial sync
+    /// returns early once `syncComplete` is set, and even when it does run its create-defaults
+    /// branch only fires if the backend is EMPTY — an existing account has 132 rows up there, so
+    /// it takes the import branch, which writes back only what the backend already has. There is
+    /// no third path.
+    func queueExerciseUpserts(_ exercises: [Exercise]) {
+        guard !exercises.isEmpty else { return }
+        guard seedingMayPush else { return }
+        for exercise in exercises {
+            SyncLogger.sync.info("Queuing seeded exercise for upsert: \(exercise.name)")
+            retryQueue.addPendingUpsert(exerciseId: exercise.id)
+        }
+    }
+
+    /// Whether seeded rows may be pushed yet.
+    ///
+    /// ONLY ONCE THE INITIAL SYNC HAS FINISHED, and this guard is the difference between
+    /// "deliver a new built-in" and "destroy the user's data".
+    ///
+    /// Seeding runs at launch from `.onAppear`, before any fetch. On a device that has not synced
+    /// — a reinstall, a second phone — the local store is empty, so seeding creates the full
+    /// template set and would queue ALL of it. Draining that before the import lands would push
+    /// template defaults over the server's real rows: notes gone, increments gone, a Your Lifts
+    /// holding five lifts instead of the user's twelve.
+    ///
+    /// After the initial sync the local store is known to reflect the backend, so anything
+    /// seeding had to create is genuinely new and genuinely ought to go up.
+    ///
+    /// The keychain-clear-on-fresh-install in `WeightAppApp.init` happens to close most of this
+    /// window already, by leaving a reinstalled device unauthenticated so the drain is skipped.
+    /// That is luck, not design, and it would stop being true the moment that logic changed.
+    private var seedingMayPush: Bool { initialSyncComplete }
+
+    /// Defaults the active set plan to Standard for a user who has none — locally and on the
+    /// backend, together, and only once a nil can be trusted to mean "none".
+    ///
+    /// GATED, AND DELIBERATELY ALL-OR-NOTHING. `SeedService.seedSetPlans` used to do this itself:
+    /// it set the field locally and fired `updateActiveSetPlan` from a detached Task with no gate
+    /// of any kind. Seeding runs at launch before anything is fetched, so on a device whose
+    /// initial sync has not completed `activeSetPlanId` is nil because the fetch has not happened
+    /// — not because the user picked nothing. That push sent Standard over the plan they had
+    /// actually chosen, and the local write made the damage invisible afterwards: local and
+    /// backend agreed, on the wrong value.
+    ///
+    /// The path is not exotic. `syncDeviceMetadataIfNeeded` calls `fetchOrCreateUserProperties`
+    /// BEFORE its API call, so a launch that fails to reach the network still leaves a
+    /// UserProperties row behind with a nil plan — and the next launch found it and pushed.
+    ///
+    /// Skipping entirely, rather than writing locally and withholding the push, is what keeps
+    /// the two in step: a device that may not push also does not pretend locally, so the next
+    /// launch after a completed sync does the whole thing properly.
+    func applyActiveSetPlanDefaultIfNeeded(context: ModelContext) {
+        guard seedingMayPush else {
+            SyncLogger.sync.debug("Active set plan default deferred until initial sync completes")
+            return
+        }
+        guard let props = try? context.fetch(FetchDescriptor<UserProperties>()).first,
+              props.activeSetPlanId == nil else { return }
+
+        props.activeSetPlanId = SetPlan.standardId
+        try? context.save()
+        Task { await updateActiveSetPlan(SetPlan.standardId) }
     }
 
     func processGroupRetryQueue() async {

@@ -96,7 +96,8 @@ struct PricingDebugView: View {
                 }
             }
             .task {
-                await purchaseService.loadProducts()
+                // The one caller that must re-ask the App Store — the screen exists to.
+                await purchaseService.loadProducts(force: true)
                 pricing = await IntroOfferService.shared.pricingContext(purchaseService: purchaseService)
                 isLoading = false
             }
