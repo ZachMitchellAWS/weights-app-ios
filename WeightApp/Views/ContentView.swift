@@ -34,14 +34,28 @@ struct ContentView: View {
     private let hapticFeedback = UIImpactFeedbackGenerator(style: .light)
     @ObservedObject private var notificationRouter = NotificationRouter.shared
 
+    /// One label for every tab, so a tab whose icon is an asset rather than an SF Symbol needs no
+    /// call site of its own. `Label(_:image:)` applies the tab bar's own tint to a
+    /// template-rendered asset exactly as it does to a symbol, which is what makes the Body tab's
+    /// figure light up and dim with the rest of them.
+    @ViewBuilder
+    private func tabLabel(_ tab: AppTab) -> some View {
+        switch tab.icon {
+        case .system(let name):
+            Label(tab.label, systemImage: name)
+        case .asset(let name):
+            Label(tab.label, image: name)
+        }
+    }
+
     var body: some View {
         TabView(selection: $selectedTab) {
             LazyView(StrengthTabView(selectedSetData: selectedSetData, selectedTab: $selectedTab))
-                .tabItem { Label(AppTab.strength.title, systemImage: AppTab.strength.systemImage) }
+                .tabItem { tabLabel(.strength) }
                 .tag(AppTab.strength)
 
             LazyView(ProgramTabView(selectedTab: $selectedTab))
-                .tabItem { Label(AppTab.session.title, systemImage: AppTab.session.systemImage) }
+                .tabItem { tabLabel(.session) }
                 .tag(AppTab.session)
 
             Group {
@@ -51,15 +65,28 @@ struct ContentView: View {
                     CheckInView(selectedSetData: selectedSetData, selectedTab: $selectedTab)
                 }
             }
-                .tabItem { Label(AppTab.lift.title, systemImage: AppTab.lift.systemImage) }
+                .tabItem { tabLabel(.lift) }
                 .tag(AppTab.lift)
 
-            LazyView(AnalyticsTabView(selectedSetData: selectedSetData, selectedTab: $selectedTab))
-                .tabItem { Label(AppTab.analytics.title, systemImage: AppTab.analytics.systemImage) }
-                .tag(AppTab.analytics)
+            // ANALYTICS IS TEMPORARILY OUT OF THE BAR — 2026-11-20 — so the Body tab can be
+            // built without disturbing it. iPhone shows five tab items and a sixth makes UIKit
+            // collapse the overflow into its own system "More" list, which would clash with the
+            // app's More tab, so this had to be a swap rather than an addition.
+            //
+            // `AnalyticsTabView` and `AnalyticsView` are untouched and `AppTab.analytics` still
+            // exists. TO RESTORE: delete the Body entry below, uncomment these three lines, and
+            // uncomment the matching "View Full Analytics" button in `CheckInView`.
+            //
+            // LazyView(AnalyticsTabView(selectedSetData: selectedSetData, selectedTab: $selectedTab))
+            //     .tabItem { tabLabel(.analytics) }
+            //     .tag(AppTab.analytics)
 
-            MoreView(authViewModel: authViewModel, selectedSetData: selectedSetData)
-                .tabItem { Label(AppTab.more.title, systemImage: AppTab.more.systemImage) }
+            LazyView(BodyTabView(selectedTab: $selectedTab))
+                .tabItem { tabLabel(.body) }
+                .tag(AppTab.body)
+
+            MoreView(authViewModel: authViewModel, selectedSetData: selectedSetData, selectedTab: $selectedTab)
+                .tabItem { tabLabel(.more) }
                 .tag(AppTab.more)
         }
         .tint(Color.appAccent)
@@ -88,9 +115,9 @@ struct ContentView: View {
         .onChange(of: selectedTab) { _, newTab in
             hapticFeedback.impactOccurred()
             let crumb = Breadcrumb(level: .info, category: "navigation")
-            crumb.message = "Tab: \(newTab.title)"
+            crumb.message = "Tab: \(newTab.analyticsName)"
             SentrySDK.addBreadcrumb(crumb)
-            AmplitudeService.shared.track(.tabSwitched(tab: newTab.title))
+            AmplitudeService.shared.track(.tabSwitched(tab: newTab.analyticsName))
         }
     }
 }

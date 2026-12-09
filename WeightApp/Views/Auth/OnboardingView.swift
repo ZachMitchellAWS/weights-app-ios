@@ -30,8 +30,54 @@ struct OnboardingView: View {
     /// `currentPage += 1` keeps working untouched.
     private enum Screen {
         case welcome, fiveLifts, progress, milestones
+        case liftSelection
         case bodyProfile, startingTier
         case sessionIntent, sessionReminder
+
+        /// Whether this screen uses the SHARED dots + Continue rendered by `OnboardingView`,
+        /// or draws its own.
+        ///
+        /// Was an absolute page index (`lastSharedContinuePage = 3`), which the comment there
+        /// already warned was fragile — and it was: inserting `.liftSelection` at index 2
+        /// shifts `.milestones` to 4 and silently takes its Continue away while handing one to
+        /// a step that renders its own. Asking the screen is immune to where it sits.
+        var usesSharedContinue: Bool {
+            switch self {
+            case .welcome, .fiveLifts, .progress, .milestones: return true
+            case .liftSelection, .bodyProfile, .startingTier, .sessionIntent, .sessionReminder:
+                return false
+            }
+        }
+
+        /// Whether the shared Continue is live as soon as the screen appears, or waits for the
+        /// screen's own entrance animation to call `onAnimationComplete`.
+        ///
+        /// WAS `currentPage == 0`, AND THAT WAS THE SAME BUG `usesSharedContinue` WAS WRITTEN TO
+        /// KILL. The index only ever meant "the welcome screen" because welcome happened to sit
+        /// first; the moment it leaves the list `.fiveLifts` becomes page 0 and is handed a live
+        /// Continue before its animation has run, letting the reader skip the thing the screen
+        /// exists to show. Asking the screen is immune to where it sits.
+        ///
+        /// Only `.welcome` is true: it is the one shared-Continue screen with no animation to
+        /// wait for. So with welcome out of the flow this is false everywhere, which is correct —
+        /// every remaining screen earns its button.
+        var controlsReadyImmediately: Bool {
+            switch self {
+            case .welcome: return true
+            case .fiveLifts, .progress, .milestones, .liftSelection, .bodyProfile,
+                 .startingTier, .sessionIntent, .sessionReminder: return false
+            }
+        }
+
+        /// Label on the shared Continue. "Let's Begin" belongs to the welcome screen, not to
+        /// whatever is first — same reasoning as above.
+        var continueLabel: String {
+            switch self {
+            case .welcome: return "Let's Begin"
+            case .fiveLifts, .progress, .milestones, .liftSelection, .bodyProfile,
+                 .startingTier, .sessionIntent, .sessionReminder: return "Continue"
+            }
+        }
 
         /// Stable snake_case analytics name. Keep these fixed once shipped — renaming
         /// one splits its history in Amplitude.
@@ -41,6 +87,7 @@ struct OnboardingView: View {
             case .fiveLifts: return "five_lifts"
             case .progress: return "progress"
             case .milestones: return "milestones"
+            case .liftSelection: return "lift_selection"
             case .bodyProfile: return "body_profile"
             case .startingTier: return "starting_tier"
             case .sessionIntent: return "session_intent"
@@ -49,11 +96,71 @@ struct OnboardingView: View {
         }
     }
 
-    private let screens: [Screen] = [
-        .welcome, .fiveLifts, .progress, .milestones,
-        .bodyProfile, .startingTier,
+    /// The real, shipping flow. **Do not edit this while iterating** — edit `devScreens` and
+    /// promote by copying it over this one.
+    ///
+    /// PROMOTED 2026-12-03, taking two changes that had been running in `devScreens`:
+    ///
+    ///   1. `.liftSelection` ADDED, straight after "Five Lifts. Total Strength." The screen that
+    ///      has just told them what the five are is the one place "now add to them" needs no
+    ///      setup. This is also the first time the shipping flow writes to Your Lifts, so a new
+    ///      account now reaches the Body tab with a coverage map built from their own choices
+    ///      rather than from the five fundamentals alone.
+    ///
+    ///   2. `.progress` REMOVED. Nothing is deleted — the case and
+    ///      `OnboardingProgressConcept` both remain, and it has no side effects beyond revealing
+    ///      the controls, so restoring it is putting the word back in this list.
+    ///
+    /// 2026-12-04: `.welcome` REMOVED — the logo over "LIFT THE BULL / Train what matters.", the
+    /// first thing a new account saw. `WelcomeViewV2` now opens the app on very nearly that image
+    /// a minute earlier, so this was the second time of asking.
+    ///
+    /// `OnboardingWelcome` and the `.welcome` case both remain and the step writes nothing, so
+    /// restoring it is putting the word back in this list. Two things did have to move with it,
+    /// because they were keyed to its POSITION rather than to the screen — see
+    /// `controlsReadyImmediately` and `continueLabel`.
+    ///
+    /// 2026-12-04: `.startingTier` REMOVED — "Find Your Starting Strength", which followed the
+    /// sex and weight questions. `OnboardingStartingTierStep` remains whole, and is reachable
+    /// from More -> Developer -> Retired Onboarding Steps.
+    ///
+    /// ONE CONSEQUENCE THAT IS NOT IN THE CODE: `onboarding_step_viewed` stops emitting `welcome`
+    /// and `starting_tier`, so the funnel's first step becomes `five_lifts` and the indices shift.
+    /// Comparisons across 2026-12-04 need that allowed for.
+    private let realScreens: [Screen] = [
+        .fiveLifts,
+        .liftSelection,
+        .milestones,
+        .bodyProfile,
         .sessionIntent, .sessionReminder,
     ]
+
+    /// The work-in-progress flow, reached only from `Replay Onboarding (Dev)` in the More tab.
+    ///
+    /// Byte-for-byte identical to `realScreens` again as of the promotion above — which is the
+    /// state it is supposed to be in whenever nothing is being tried. Until something is
+    /// deliberately changed the two behave the same. Nothing a user can reach runs this: the Dev
+    /// button is inside the debug section, which only exists on staging builds.
+    ///
+    /// This is the whole isolation mechanism and it is intentionally small — there is no forked
+    /// copy of `OnboardingView`, because the steps themselves are separate structs and the flow
+    /// is just their order. Adding, removing or reordering a step is a one-line edit here that
+    /// cannot touch the shipping flow.
+    ///
+    /// The one case it does NOT cover is changing the *inside* of a step that both lists use.
+    /// When that comes up, fork that single struct (e.g. `OnboardingBodyProfileStepDev`) and
+    /// point a new `Screen` case at it — rather than editing the shared one in place.
+    private let devScreens: [Screen] = [
+        .fiveLifts,
+        .liftSelection,
+        .milestones,
+        .bodyProfile,
+        .sessionIntent, .sessionReminder,
+    ]
+
+    private var screens: [Screen] {
+        isDevelopmentPreview ? devScreens : realScreens
+    }
 
     private var totalPages: Int { screens.count }
 
@@ -64,11 +171,8 @@ struct OnboardingView: View {
 
     private var currentScreen: Screen { screen(at: currentPage) }
 
-    /// Last page using the SHARED dots + Continue below; later steps render their own.
-    /// An absolute index on purpose — this was `totalPages - 3`, which silently hands a
-    /// second Continue to the self-managing steps the moment pages are added or removed.
-    /// Indices 0-3 are welcome…milestones in every configuration.
-    private let lastSharedContinuePage = 3
+    // `lastSharedContinuePage` is gone — see `Screen.usesSharedContinue`, which answers the
+    // same question from the screen rather than from its position in the list.
 
     /// Answer to the session question. Held on-device only: it drives the local
     /// reminder and an Amplitude user property, and the backend has no consumer.
@@ -94,7 +198,7 @@ struct OnboardingView: View {
     private func armControlsWatchdog(for page: Int) {
         controlsWatchdog?.cancel()
         // Page 0 always shows its CTA; pages past the shared button own their own.
-        guard page > 0, page <= lastSharedContinuePage else { return }
+        guard page > 0, screen(at: page).usesSharedContinue else { return }
         controlsWatchdog = Task { @MainActor in
             try? await Task.sleep(for: .seconds(Self.controlsWatchdogSeconds))
             guard !Task.isCancelled else { return }
@@ -131,6 +235,11 @@ struct OnboardingView: View {
                     })
                     // Beyond the Basics screen removed — struct definition kept commented below in case we re-enable.
                     // Change Plates removed from the flow; users set plates in Settings.
+                    case .liftSelection: OnboardingLiftSelectionStep(
+                        currentPage: $currentPage,
+                        totalPages: totalPages,
+                        onComplete: onComplete
+                    )
                     case .bodyProfile: OnboardingBodyProfileStep(currentPage: $currentPage, totalPages: totalPages)
                     case .startingTier: OnboardingStartingTierStep(
                         currentPage: $currentPage,
@@ -180,12 +289,30 @@ struct OnboardingView: View {
                     AmplitudeService.shared.track(.onboardingStepViewed(index: page, name: screen(at: page).analyticsName))
                     armControlsWatchdog(for: page)
                 }
-
-                Spacer()
+                // A SCREEN THAT OWNS ITS CONTROLS MUST OWN THE WHOLE SLOT.
+                //
+                // The `Spacer()` below is for the shared control block — it is what pushes it to
+                // the bottom. It used to sit outside the `if`, so on the five screens that draw
+                // their own button it stayed in the stack as a second flexible child and SPLIT the
+                // leftover height with the screen's content. The step's own bottom inset then
+                // measured from the bottom of a box that stopped partway up the display, which is
+                // why "Just the five for now" sat higher than the Continue before it.
+                //
+                // `maxHeight: .infinity` ALONE DID NOT FIX IT, and that was the second attempt:
+                // the frame makes the content WANT all the height, but `Spacer()` wants it too, so
+                // two children with infinite maxima simply split it in half. The gap shrank and
+                // stayed. The spacer has to not be in the stack at all — hence moving it inside
+                // the `if` rather than trying to out-prioritise it.
+                //
+                // Nil — not 0 — on the shared screens: nil is unconstrained, so their layout is
+                // byte-identical to before.
+                .frame(maxHeight: currentScreen.usesSharedContinue ? nil : .infinity)
 
                 // Page indicators + Continue button (not shown on plates/body profile pages — they have their own)
-                if currentPage <= lastSharedContinuePage {
-                    VStack(spacing: 20) {
+                if currentScreen.usesSharedContinue {
+                    Spacer()
+
+                    VStack(spacing: OnboardingLayout.dotsToCtaGap) {
                         // Page dots (hidden on welcome screen)
                         if currentPage > 0 {
                             HStack(spacing: 8) {
@@ -208,7 +335,7 @@ struct OnboardingView: View {
                                 currentPage += 1
                             }
                         } label: {
-                            Text(currentPage == 0 ? "Let's Begin" : "Continue")
+                            Text(currentScreen.continueLabel)
                                 .font(.interSemiBold(size: 16))
                                 .foregroundStyle(.black)
                                 .frame(maxWidth: .infinity)
@@ -219,12 +346,13 @@ struct OnboardingView: View {
                         .buttonStyle(.plain)
                         .padding(.horizontal, 32)
                     }
-                    .padding(.bottom, 50)
-                    // Welcome: always visible. Animated concept pages: fade in after animation completes.
-                    .opacity(currentPage == 0 || showControls ? 1 : 0)
+                    .padding(.bottom, OnboardingLayout.ctaBottomInset)
+                    // Screens with no entrance animation show their controls at once; animated
+                    // concept pages fade them in when the animation completes.
+                    .opacity(currentScreen.controlsReadyImmediately || showControls ? 1 : 0)
                     // Opacity alone leaves the button hit-testable while invisible, so a
                     // tap during the fade-out would advance a second time.
-                    .allowsHitTesting(currentPage == 0 || showControls)
+                    .allowsHitTesting(currentScreen.controlsReadyImmediately || showControls)
                 }
             }
         }
@@ -283,8 +411,112 @@ struct OnboardingView: View {
 
 // MARK: - Screen 1: Welcome
 
+// MARK: - Retired steps
+
+/// Onboarding work that is no longer in the flow but has not been thrown away.
+///
+/// WHY THIS EXISTS. Each of these took real effort and was removed for pacing rather than because
+/// it was wrong. Left merely commented out they would be invisible — nobody browses a file for
+/// deleted screens — so they decay into code nobody dares touch and nobody can see. A door in the
+/// developer menu keeps them honest: still compiling, still reachable, still judgeable.
+///
+/// TO PUT ONE BACK: add its case to `realScreens`. Nothing here was gutted.
+enum RetiredOnboardingStep: String, CaseIterable, Identifiable {
+    /// Shipped, then removed from the flow.
+    case welcome
+    case progress
+    case startingTier
+    /// Built but never in the shipping flow.
+    case e1rm
+    case effortTraining
+
+    // `beyondBasics` IS NOT HERE, AND CANNOT BE. `OnboardingBeyondBasicsConcept` sits inside a
+    // `/* ... */` block further down this file — it was commented out long before this archive
+    // existed, so there is no type to present, only text.
+    //
+    // It is the one case this menu cannot rescue, and the reason the menu exists: commented-out
+    // code is invisible to the compiler and to everyone else. To bring it back, uncomment the
+    // struct and add a case here.
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .welcome:        return "Welcome — \"Lift the Bull\""
+        case .progress:       return "Progress — e1RM climbing"
+        case .startingTier:   return "Find Your Starting Strength"
+        case .e1rm:           return "e1RM — bar chart concept"
+        case .effortTraining: return "Effort Training — set plans"
+        }
+    }
+
+    /// What happened to it, in one line, so the menu is a record and not just a list.
+    var note: String {
+        switch self {
+        case .welcome:
+            return "Removed 2026-12-04. The app now opens on nearly the same image a minute earlier."
+        case .progress:
+            return "Removed 2026-12-03, for flow length."
+        case .startingTier:
+            return "Removed 2026-12-04. Followed the sex and weight questions."
+        case .e1rm, .effortTraining:
+            return "Built as a concept; never in the shipping flow."
+        }
+    }
+}
+
+/// Presents one retired step on its own, with a way out.
+///
+/// IN THIS FILE BECAUSE THE STEPS ARE `private` TO IT. Exposing six structs just to preview them
+/// would widen their visibility permanently; a host alongside them does not.
+struct RetiredOnboardingStepPreview: View {
+    let step: RetiredOnboardingStep
+
+    @Environment(\.dismiss) private var dismiss
+    /// Only `.startingTier` wants one. It drives that step's own dots, which have nothing to page
+    /// through here.
+    @State private var page = 0
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(white: 0.12), Color.black],
+                           startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                Spacer().frame(height: 60)
+                content
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .padding(.trailing, 4)
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch step {
+        case .welcome:        OnboardingWelcome()
+        case .progress:       OnboardingProgressConcept(onAnimationComplete: {})
+        case .e1rm:           OnboardingE1RMConcept(onAnimationComplete: {})
+        case .effortTraining: OnboardingEffortTraining(onAnimationComplete: {})
+        case .startingTier:
+            // `onComplete` dismisses rather than advancing — there is no flow to advance in.
+            OnboardingStartingTierStep(currentPage: $page, totalPages: 1, onComplete: { dismiss() })
+        }
+    }
+}
+
 private struct OnboardingWelcome: View {
-    var tagline: String = "Get stronger on the lifts that matter."
+    var tagline: String = "Train what matters."
 
     var body: some View {
         VStack(spacing: 0) {
@@ -320,6 +552,31 @@ private struct OnboardingWelcome: View {
             Spacer()
         }
     }
+}
+
+/// How long a concept screen's OPENING takes — header, subtitle, card — and the moment its
+/// Continue becomes available.
+///
+/// ONE NUMBER FOR EVERY SCREEN. These used to be per-screen literals that had drifted apart:
+/// Five Lifts and Milestones opened over 1550ms, Starting Tier over 680. Nothing depended on the
+/// difference; they were just written at different times.
+///
+/// WHAT IT DOES NOT GOVERN is each screen's CONTENT animation — the bars filling, the tier rings
+/// climbing, the five lifts locking in. Those keep their own schedules and run after the opening,
+/// on their own clock. This is the curtain, not the act.
+///
+/// CONTINUE UNLOCKS AT `total`, WHICH IS THE POINT. It used to wait for the whole content
+/// animation, so Five Lifts held its button for 2.25s and Starting Tier for 1.18s. Now the
+/// animation plays to whoever stays to watch, and anyone who does not is not held back by it.
+enum OnboardingReveal {
+    /// The whole opening, start to finish.
+    static let totalMilliseconds = 80
+
+    /// Gap between the three beats. Three of them make up `total`.
+    static var beatMilliseconds: Int { totalMilliseconds / 3 }
+
+    /// Fade applied to each element as it arrives.
+    static var fade: Double { Double(totalMilliseconds) / 1000 }
 }
 
 // MARK: - Screen 2: Five Fundamental Lifts
@@ -451,8 +708,8 @@ private struct OnboardingFiveLiftsConcept: View {
             Spacer()
                 .frame(height: 18)
 
-            (Text("Short list. ").foregroundColor(.white.opacity(0.55))
-                + Text("Full body.").foregroundColor(.appAccent))
+            (Text("The base ").foregroundColor(.white.opacity(0.55))
+                + Text("you build on.").foregroundColor(.appAccent))
                 .font(.inter(size: 15))
                 .multilineTextAlignment(.center)
                 .opacity(showExerciseCard ? 1 : 0)
@@ -467,21 +724,23 @@ private struct OnboardingFiveLiftsConcept: View {
             // Header → subtitle → exercise card, each fading up in sequence
             // before any bars start animating. Pauses between steps let each
             // element land clearly so the sequence reads as deliberate.
-            withAnimation(.easeOut(duration: 0.55)) {
+            withAnimation(.easeOut(duration: OnboardingReveal.fade)) {
                 showHeader = true
             }
-            try? await Task.sleep(for: .milliseconds(300))
-            withAnimation(.easeOut(duration: 0.55)) {
+            try? await Task.sleep(for: .milliseconds(OnboardingReveal.beatMilliseconds))
+            withAnimation(.easeOut(duration: OnboardingReveal.fade)) {
                 showSubtitle = true
             }
-            try? await Task.sleep(for: .milliseconds(500))
-            withAnimation(.easeOut(duration: 0.45)) {
+            try? await Task.sleep(for: .milliseconds(OnboardingReveal.beatMilliseconds))
+            withAnimation(.easeOut(duration: OnboardingReveal.fade)) {
                 showExerciseCard = true
             }
-            try? await Task.sleep(for: .milliseconds(450))
+            try? await Task.sleep(for: .milliseconds(OnboardingReveal.beatMilliseconds))
 
-            // Original initial delay before the bars kick in
-            try? await Task.sleep(for: .milliseconds(300))
+            // CONTINUE UNLOCKS HERE, before the bars rather than after them. Everything below is
+            // the demonstration, and it is no longer something the reader has to sit through.
+            onAnimationComplete?()
+
             // All five bars animate together as a single cohesive block.
             withAnimation(.easeOut(duration: 0.4)) {
                 for i in 0..<5 {
@@ -493,7 +752,6 @@ private struct OnboardingFiveLiftsConcept: View {
             withAnimation(.easeOut(duration: 0.3)) {
                 animationComplete = true
             }
-            onAnimationComplete?()
         }
     }
 
@@ -1476,7 +1734,7 @@ private struct OnboardingMilestonesConcept: View {
 
                 (Text("Your ").foregroundColor(.white.opacity(0.7))
                     + Text("Strength Tier").foregroundColor(.appAccent)
-                    + Text(" climbs\nwhen all five lifts do.").foregroundColor(.white.opacity(0.7)))
+                    + Text(" climbs\nwhen these five lifts do.").foregroundColor(.white.opacity(0.7)))
                     .font(.inter(size: 17))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 40)
@@ -1527,15 +1785,27 @@ private struct OnboardingMilestonesConcept: View {
                 .padding(.top, 40)
                 .padding(.bottom, 28)
 
-                // Divider
-                Rectangle()
-                    .fill(Color.white.opacity(0.1))
-                    .frame(height: 1)
-                    .padding(.horizontal, 16)
-
-                // Strength tier legend (inside the card)
-                tierProgression
-                    .padding(.vertical, 16)
+                // FEATURE FLAG: the six-tier chain at the foot of this card is OFF.
+                //
+                // The screen already asks the reader to take on a tier system, a badge, a
+                // headline and a card. Naming all six rungs underneath it is a seventh thing in
+                // the same glance, and it is the one that can wait — nothing here depends on
+                // knowing that Elite sits above Advanced, and the Progress tab teaches the order
+                // in context the first time it matters.
+                //
+                // TO RE-ENABLE: uncomment the two blocks below. `tierProgression` itself is left
+                // defined and still compiles — Swift does not warn on an unreferenced private
+                // computed property, which is what makes this the cheap way back.
+                //
+                // // Divider
+                // Rectangle()
+                //     .fill(Color.white.opacity(0.1))
+                //     .frame(height: 1)
+                //     .padding(.horizontal, 16)
+                //
+                // // Strength tier legend (inside the card)
+                // tierProgression
+                //     .padding(.vertical, 16)
             }
             .background(Color(white: 0.12))
             .clipShape(RoundedRectangle(cornerRadius: 16))
@@ -1630,21 +1900,26 @@ private struct OnboardingMilestonesConcept: View {
     private func startAnimation() {
         animationTask?.cancel()
         animationTask = Task {
-            withAnimation(.easeOut(duration: 0.55)) { showHeader = true }
-            try? await Task.sleep(for: .milliseconds(300))
-            withAnimation(.easeOut(duration: 0.55)) { showSubtitle = true }
-            try? await Task.sleep(for: .milliseconds(500))
-            withAnimation(.easeOut(duration: 0.45)) { showCard = true }
-            try? await Task.sleep(for: .milliseconds(450))
+            withAnimation(.easeOut(duration: OnboardingReveal.fade)) { showHeader = true }
+            try? await Task.sleep(for: .milliseconds(OnboardingReveal.beatMilliseconds))
+            withAnimation(.easeOut(duration: OnboardingReveal.fade)) { showSubtitle = true }
+            try? await Task.sleep(for: .milliseconds(OnboardingReveal.beatMilliseconds))
+            withAnimation(.easeOut(duration: OnboardingReveal.fade)) { showCard = true }
+            try? await Task.sleep(for: .milliseconds(OnboardingReveal.beatMilliseconds))
 
-            // Initial pause
-            try? await Task.sleep(for: .milliseconds(300))
+            // MOVED OUT OF THE LOOP, which is where it used to be — fired after the first
+            // exercise of the first round, an early unlock invented because the opening was
+            // 1550ms. With the opening at `OnboardingReveal.total` it belongs here alongside
+            // every other screen's, and the rounds below may take as long as they like.
+            onAnimationComplete?()
 
             for round in 0..<5 {
                 guard !Task.isCancelled else { return }
                 let order = roundOrders[round]
 
-                for (exerciseCount, exerciseIndex) in order.enumerated() {
+                // `.enumerated()` only existed to spot the first exercise of the first round and
+                // unlock Continue there; that now happens before this loop starts.
+                for exerciseIndex in order {
                     guard !Task.isCancelled else { return }
 
                     let targetE1RM = startE1RMs[exerciseIndex] + e1rmIncrements[exerciseIndex] * (round + 1)
@@ -1669,11 +1944,6 @@ private struct OnboardingMilestonesConcept: View {
                     withAnimation(.easeOut(duration: 0.2)) {
                         exerciseTiers[exerciseIndex] += 1
                         exerciseProgress[exerciseIndex] = 0
-                    }
-
-                    // Fire callback early — after 1st exercise in round 0
-                    if round == 0 && exerciseCount == 0 {
-                        onAnimationComplete?()
                     }
 
                     // Pause between exercises
@@ -2008,7 +2278,7 @@ private struct OnboardingBodyProfileStep: View {
             }
 
             Spacer()
-                .frame(height: 20)
+                .frame(height: OnboardingLayout.dotsToCtaGap)
 
             // Bottom button
             Button {
@@ -2043,7 +2313,7 @@ private struct OnboardingBodyProfileStep: View {
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 32)
-            .padding(.bottom, 50)
+            .padding(.bottom, OnboardingLayout.ctaBottomInset)
         }
     }
 }
@@ -2192,7 +2462,7 @@ private struct OnboardingStartingTierStep: View {
 
             // Page dots + CTA — gated on the fill-in animation completing so the
             // user can't skip ahead while the visualization is still playing.
-            VStack(spacing: 20) {
+            VStack(spacing: OnboardingLayout.dotsToCtaGap) {
                 HStack(spacing: 8) {
                     ForEach(0..<totalPages, id: \.self) { index in
                         Circle()
@@ -2215,7 +2485,7 @@ private struct OnboardingStartingTierStep: View {
                 .buttonStyle(.plain)
                 .padding(.horizontal, 32)
             }
-            .padding(.bottom, 50)
+            .padding(.bottom, OnboardingLayout.ctaBottomInset)
             .opacity(showControls ? 1 : 0)
             .animation(.easeOut(duration: 0.4), value: showControls)
             .allowsHitTesting(showControls)
@@ -2226,12 +2496,20 @@ private struct OnboardingStartingTierStep: View {
     private func runAnimation() {
         animationTask?.cancel()
         animationTask = Task {
-            withAnimation(.easeOut(duration: 0.45)) { showHeader = true }
-            try? await Task.sleep(for: .milliseconds(220))
-            withAnimation(.easeOut(duration: 0.45)) { showSubtitle = true }
-            try? await Task.sleep(for: .milliseconds(380))
-            withAnimation(.easeOut(duration: 0.4)) { showCard = true }
-            try? await Task.sleep(for: .milliseconds(80))
+            withAnimation(.easeOut(duration: OnboardingReveal.fade)) { showHeader = true }
+            try? await Task.sleep(for: .milliseconds(OnboardingReveal.beatMilliseconds))
+            withAnimation(.easeOut(duration: OnboardingReveal.fade)) { showSubtitle = true }
+            try? await Task.sleep(for: .milliseconds(OnboardingReveal.beatMilliseconds))
+            withAnimation(.easeOut(duration: OnboardingReveal.fade)) { showCard = true }
+            try? await Task.sleep(for: .milliseconds(OnboardingReveal.beatMilliseconds))
+
+            // THE ONE SCREEN WHERE THIS IS A REAL SPLIT. Its controls used to wait for the whole
+            // lock-in sequence — five lifts filling at 200ms each, then the lock — about 1.18s.
+            // They now arrive with everyone else's, and the sequence below runs unchanged on its
+            // own clock for whoever watches it.
+            withAnimation(.easeOut(duration: OnboardingReveal.fade)) {
+                showControls = true
+            }
 
             // Gentle pulse on the awaiting lifts. Filled lifts ignore `pulse`
             // (they read the `isFilled` branch instead) so they hold their
@@ -2254,12 +2532,6 @@ private struct OnboardingStartingTierStep: View {
             withAnimation(.spring(response: 0.4, dampingFraction: 0.55)) {
                 showLock = true
             }
-            // Page dots + Let's Begin become available alongside the unlock
-            // icon — slightly ahead of the replay button.
-            withAnimation(.easeOut(duration: 0.35)) {
-                showControls = true
-            }
-
             try? await Task.sleep(for: .milliseconds(380))
             guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.25)) {

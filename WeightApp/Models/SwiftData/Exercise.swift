@@ -289,6 +289,15 @@ final class Exercise {
     static let cableLateralRaisesId                     = UUID(uuidString: "00000000-0000-0000-0001-000000000131")!
     static let landminePressId                          = UUID(uuidString: "00000000-0000-0000-0001-000000000132")!
 
+    // Batch 5 — muscle-map v3 coverage. Added to reach regions the catalogue could not train:
+    // `tibialis` was trained by nothing at all, and `forearmExtensors`, `lowerTraps`,
+    // `rotatorCuff` and `hipFlexors` were never a primary anywhere.
+    static let proneYRaisesId                           = UUID(uuidString: "00000000-0000-0000-0001-000000000133")!
+    static let scapularPushUpsId                        = UUID(uuidString: "00000000-0000-0000-0001-000000000134")!
+    static let cableHipFlexionsId                       = UUID(uuidString: "00000000-0000-0000-0001-000000000135")!
+    static let reverseWristCurlsId                      = UUID(uuidString: "00000000-0000-0000-0001-000000000136")!
+    static let tibialisRaisesId                         = UUID(uuidString: "00000000-0000-0000-0001-000000000137")!
+
     static let builtInIds: Set<UUID> = [
         deadliftsId, squatsId, benchPressId, overheadPressId, barbellRowId,
         pullUpsId, dipsId, barbellCurlsId, romanianDeadliftsId,
@@ -330,7 +339,9 @@ final class Exercise {
         // Batch 4
         facePullsId, pendlayRowsId, ezBarCurlsId, spiderCurlsId, hipThrustsId,
         gobletSquatsId, stepUpsId, abWheelRolloutsId, pallofPressId, cableWoodchopsId,
-        powerCleansId, farmersCarriesId, cableLateralRaisesId, landminePressId
+        powerCleansId, farmersCarriesId, cableLateralRaisesId, landminePressId,
+        // Batch 5 (1.2.0)
+        proneYRaisesId, scapularPushUpsId, cableHipFlexionsId, reverseWristCurlsId, tibialisRaisesId
     ]
 
     // MARK: - Built-in Definitions
@@ -473,8 +484,26 @@ final class Exercise {
         (pallofPressId,                            "Pallof Press",                                   .singleLoad, .core,  "PallofPressIcon"),
         (cableWoodchopsId,                         "Cable Woodchops",                                .singleLoad, .core,  "CableWoodchopsIcon"),
         (powerCleansId,                            "Power Cleans",                                   .barbell,    .hinge, "PowerCleansIcon"),
+
         (farmersCarriesId,                         "Farmer's Carries",                               .singleLoad, .other, "FarmersCarriesIcon"),
         (cableLateralRaisesId,                     "Cable Lateral Raises",                           .singleLoad, .push,  "CableLateralRaisesIcon"),
         (landminePressId,                          "Landmine Press",                                 .barbell,    .push,  "LandminePressIcon"),
+        // Batch 5 — muscle-map v3 coverage.
+        //
+        // EACH HAS ITS OWN IMAGESET, already named for the exercise, currently holding borrowed
+        // placeholder art — so replacing it later is a file swap inside the imageset and nothing
+        // else. That matters more than it looks: the icon STRING here is a template field, and
+        // changing one is an update to a row every existing user already has. Those now
+        // propagate (`SeedService.seedExercises` detects drift), but a swap that never touches
+        // this file cannot go wrong at all, which is why the earlier icon replacements in this
+        // catalogue were safe.
+        //
+        // The art is deliberately wrong in a way a user would notice. Searching for "Batch 5"
+        // finds all five.
+        (proneYRaisesId,                           "Prone Y Raises",                                 .singleLoad, .pull,  "ProneYRaisesIcon"),
+        (scapularPushUpsId,                        "Scapular Push-Ups",                              .bodyweightPlusSingleLoad, .push,  "ScapularPushUpsIcon"),
+        (cableHipFlexionsId,                       "Cable Hip Flexions",                             .singleLoad, .other, "CableHipFlexionsIcon"),
+        (reverseWristCurlsId,                      "Reverse Wrist Curls",                            .singleLoad, .pull,  "ReverseWristCurlsIcon"),
+        (tibialisRaisesId,                         "Tibialis Raises",                                .bodyweightPlusSingleLoad, .other, "TibialisRaisesIcon"),
     ]
 }

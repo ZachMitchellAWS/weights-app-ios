@@ -75,6 +75,19 @@ struct PricingContext: Equatable {
     /// there is nothing to compare against — window closed, or the standard SKU did not load.
     let strikePrice: String?
 
+    /// How much cheaper the offer is than the struck price, as whole percent. Nil exactly when
+    /// `strikePrice` is nil.
+    ///
+    /// COMPUTED WITH THE STRIKE, NOT BESIDE IT. Both come from the same two products under the same
+    /// guard, so they cannot disagree — a savings figure derived from a price the row is not
+    /// actually striking out would be a claim about nothing, and one that survived without the
+    /// strike would be unsourced.
+    ///
+    /// ROUNDED DOWN. 59.99 against 89.99 is 33.34%, and floor gives 33 where rounding would too —
+    /// but on some other pair rounding up would overstate the discount by a hair, and a paywall
+    /// should never claim a bigger saving than the arithmetic supports.
+    let savingsPercent: Int?
+
     /// True when the new SKUs could not be resolved and this is the pre-repricing product set.
     /// Paywalls must suppress ALL promotional chrome in this state: there is no offer, and a
     /// countdown over a $39.99 product would be a straightforwardly false claim.
@@ -193,6 +206,10 @@ final class IntroOfferService {
                 yearly: purchaseService.legacyYearlyProduct,
                 monthly: purchaseService.legacyMonthlyProduct ?? monthly,
                 strikePrice: nil,
+                // Nil with the strike, necessarily: there is no offer here to have saved anything
+                // against, and a percentage over legacy pricing would be a false claim — the same
+                // reason this branch suppresses every other piece of promotional chrome.
+                savingsPercent: nil,
                 isLegacyFallback: true
             )
         }
@@ -211,6 +228,7 @@ final class IntroOfferService {
             // show. Striking out a price equal to or below what we are charging is a lie that
             // would survive a casual glance.
             strikePrice: state.isActive ? higherPriceText(than: sellable, candidate: standard) : nil,
+            savingsPercent: state.isActive ? savingsPercent(paying: sellable, against: standard) : nil,
             isLegacyFallback: false
         )
     }
@@ -224,12 +242,32 @@ final class IntroOfferService {
     /// subscription group rather than the product, but the answer would describe an offer that
     /// does not exist on the thing being asked about. Trial copy belongs on the yearly row only,
     /// which is already how every paywall behaves.
+    /// Last resolved eligibility. `isEligibleForIntroOffer` is a StoreKit round trip, and it was
+    /// being made on every paywall presentation — the second visible delay after the product load.
+    ///
+    /// SAFE TO HOLD FOR A SESSION, because there is exactly one thing that can change the answer
+    /// and the app is told when it happens: buying. `invalidateTrialState()` is called from the
+    /// purchase path, so a stale "available" cannot survive the purchase that consumed it.
+    ///
+    /// NOT PERSISTED. A fresh launch asks again, which is the right trade for an answer that can
+    /// also change outside the app — a refund, or a subscription bought on another device.
+    private var cachedTrialState: TrialState?
+
+    /// Drops the cached eligibility. Call after anything that could consume the trial.
+    func invalidateTrialState() {
+        cachedTrialState = nil
+    }
+
     private func trialState(purchaseService: PurchaseService) async -> TrialState {
+        // BEFORE THE CACHE, deliberately. The override is a developer switch meant to take effect
+        // the moment it is flipped; reading a cache first would make it apply only after a relaunch.
         switch TrialStateOverride.value {
         case .available: return .available
         case .consumed:  return .consumed
         case .default:   break
         }
+
+        if let cachedTrialState { return cachedTrialState }
 
         let yearly = purchaseService.yearlyPromoProduct
             ?? purchaseService.yearlyStandardProduct
@@ -239,9 +277,14 @@ final class IntroOfferService {
             // No product, so no eligibility answer. Claim the trial is available: the fallback
             // state already suppresses the offer, and promising a trial we then honour is a far
             // smaller error than withholding one the user is entitled to.
+            //
+            // NOT CACHED. This branch means products have not loaded yet, which is a temporary
+            // condition — caching it would pin the guess for the session.
             return .available
         }
-        return await subscription.isEligibleForIntroOffer ? .available : .consumed
+        let resolved: TrialState = await subscription.isEligibleForIntroOffer ? .available : .consumed
+        cachedTrialState = resolved
+        return resolved
     }
 
     // MARK: - Helpers
@@ -251,6 +294,25 @@ final class IntroOfferService {
     private func higherPriceText(than sellable: Product?, candidate: Product?) -> String? {
         guard let sellable, let candidate, candidate.price > sellable.price else { return nil }
         return candidate.displayPrice
+    }
+
+    /// Whole percent saved, or nil under exactly the conditions that suppress the strikethrough.
+    ///
+    /// THE GUARD IS DELIBERATELY IDENTICAL to `higherPriceText`'s, including the strict `>`: the
+    /// two are a pair, and a row that strikes a price without stating the saving — or states one
+    /// without the strike — is the failure this symmetry prevents.
+    ///
+    /// `Decimal` throughout, because these are currency amounts from StoreKit and converting to
+    /// `Double` to divide is how a 33% discount becomes 32.999999%.
+    private func savingsPercent(paying sellable: Product?, against candidate: Product?) -> Int? {
+        guard let sellable, let candidate, candidate.price > sellable.price else { return nil }
+        let saved = candidate.price - sellable.price
+        // Rounded down — see the note on `PricingContext.savingsPercent`. `NSDecimalRound` needs
+        // its input `inout`, hence the local.
+        var fraction = saved / candidate.price * 100
+        var floored = Decimal()
+        NSDecimalRound(&floored, &fraction, 0, .down)
+        return NSDecimalNumber(decimal: floored).intValue
     }
 
     /// Reported ONCE per launch. The whole point of the legacy fallback is that the app keeps

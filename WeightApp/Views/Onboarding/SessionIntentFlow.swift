@@ -88,6 +88,32 @@ enum NextSessionIntent: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Caps label on the timeline's first step.
+    var sessionOneLabel: String {
+        switch self {
+        case .today:       return "SESSION 1 · TODAY"
+        case .tomorrow:    return "SESSION 1 · TOMORROW"
+        case .thisWeekend: return "SESSION 1 · THIS WEEKEND"
+        // The one answer with no date in it. Everything else names a day; this names a
+        // condition, which is the honest version of what they told us.
+        case .notSure:     return "SESSION 1 · WHEN YOU'RE READY"
+        }
+    }
+
+    /// Tail of the reminder line, after the gold "one reminder".
+    ///
+    /// INTERPOLATES `notSureLeadDays` RATHER THAN SAYING "3". The schedule and the sentence
+    /// describing it are two statements of the same fact, and a copy edit that moved one without
+    /// the other would leave the screen lying about when the notification arrives.
+    var reminderLineTail: String {
+        switch self {
+        case .notSure:
+            return " in \(Self.notSureLeadDays) days so you don't lose momentum."
+        case .today, .tomorrow, .thisWeekend:
+            return " before your session."
+        }
+    }
+
     /// Body copy for the sample notification.
     /// Read by both the real notification and the onboarding preview banner, so the
     /// two cannot drift.
@@ -217,7 +243,7 @@ struct OnboardingSessionIntentStep: View {
                 (
                     Text("The app will help you show up ready to unlock your ")
                         .foregroundStyle(.white.opacity(0.7))
-                    + Text("Starting Strength Tier").foregroundStyle(Color.appAccent)
+                    + Text("Strength Tier").foregroundStyle(Color.appAccent)
                     + Text(".").foregroundStyle(.white.opacity(0.7))
                 )
                 .font(.inter(size: 17))
@@ -241,7 +267,7 @@ struct OnboardingSessionIntentStep: View {
 
             Spacer()
 
-            VStack(spacing: 20) {
+            VStack(spacing: OnboardingLayout.dotsToCtaGap) {
                 OnboardingStepDots(pageIndex: pageIndex, totalPages: totalPages)
 
                 Button {
@@ -258,7 +284,7 @@ struct OnboardingSessionIntentStep: View {
                 .buttonStyle(.plain)
                 .padding(.horizontal, 32)
             }
-            .padding(.bottom, 50)
+            .padding(.bottom, OnboardingLayout.ctaBottomInset)
         }
     }
 }
@@ -279,42 +305,68 @@ struct OnboardingReminderStep: View {
     /// One-way latch: every path that sets it also resolves the step, so it cannot
     /// strand the user. The mock alert has no dismiss-without-answering path.
     @State private var isResolving = false
-    /// Frozen on appear so the banner's timestamp doesn't drift mid-screen.
-    @State private var now = Date()
 
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
-                VStack(spacing: 12) {
-                    // Confirms the answer rather than re-asking it.
-                    Text(intent.confirmationHeadline)
-                        .font(.bebasNeue(size: 34))
-                        .foregroundStyle(.white)
-                        .multilineTextAlignment(.center)
-
-                    (
-                        Text("Get ").foregroundStyle(.white.opacity(0.7))
-                        + Text("one reminder").foregroundStyle(Color.appAccent)
-                        + Text(intent.reminderSublineTail).foregroundStyle(.white.opacity(0.7))
-                    )
-                    .font(.inter(size: 17))
+                // NO SUBLINE ON THIS STEP, which every other onboarding screen has.
+                //
+                // It read "First, set your baseline. / Smart Sessions takes it from there." —
+                // a summary of the two things the timeline directly below then draws, labelled
+                // and in order. Saying it twice cost about 50pt on the step with the most to
+                // show, so the timeline inherited the space instead.
+                Text(intent.confirmationHeadline)
+                    .font(.bebasNeue(size: 34))
+                    .foregroundStyle(.white)
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 40)
-                }
 
-                Spacer().frame(height: 36)
+                // FLEXIBLE ON BOTH SIDES, so the timeline sits centred in whatever is left
+                // between the header and the reminder line rather than hanging off the top. The
+                // minimums stop it touching either on a small phone, where there is nothing
+                // spare to distribute.
+                Spacer(minLength: 28)
 
-                // Shows the actual thing being offered. Seeing a single banner is the
-                // argument that this isn't spam.
-                NotificationPreviewBanner(
-                    timeLabel: intent.bannerTimeLabel(from: now),
-                    message: intent.bannerBody
+                // ONE CARD AROUND BOTH STEPS, matching every other screen in the flow.
+                //
+                // `Color(white: 0.12)` at radius 16 inset 24 is the flow's card — screens one,
+                // three, four and five all use it, and this was the one step whose content sat
+                // loose on the background. A two-row timeline is exactly the kind of thing a card
+                // helps: the rows are a sequence, and a shared edge says they are one object rather
+                // than two headings that happen to be stacked.
+                //
+                // Inner padding is 18 rather than the 20 the chart cards use, because the timeline
+                // already carries its own leading rail and reads as inset without it.
+                // VERTICAL 28 AGAINST HORIZONTAL 18. The first row's label sits right at the top
+                // of the timeline and the last row's detail right at the bottom, so even padding
+                // left both ends looking clipped by the card — a sequence has to look like it
+                // starts and stops inside its container. The sides need less because the timeline
+                // already carries its own leading rail.
+                FirstSessionTimeline(intent: intent)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 28)
+                    .frame(maxWidth: .infinity)
+                    .background(Color(white: 0.12))
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .padding(.horizontal, 24)
+
+                Spacer(minLength: 28)
+
+                // MOVED DOWN HERE, out of the subline. The ask used to be the second thing on
+                // the screen, before anything had explained what the reminder was for; it now
+                // sits directly above the button that acts on it.
+                (
+                    Text("Get ").foregroundStyle(.white.opacity(0.55))
+                    + Text("one reminder").foregroundStyle(Color.appAccent)
+                    + Text(intent.reminderLineTail).foregroundStyle(.white.opacity(0.55))
                 )
-                .padding(.horizontal, 24)
+                .font(.inter(size: 14))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+                .padding(.bottom, 18)
 
-                Spacer()
-
-                VStack(spacing: 16) {
+                // 20, matching every other step — see the note on the bottom inset below. This
+                // was 16, the last 4pt of the same drift.
+                VStack(spacing: OnboardingLayout.dotsToCtaGap) {
                     OnboardingStepDots(pageIndex: pageIndex, totalPages: totalPages)
 
                     VStack(spacing: 14) {
@@ -370,7 +422,19 @@ struct OnboardingReminderStep: View {
                     }
                     .padding(.horizontal, 32)
                 }
-                .padding(.bottom, 46)
+                // 10, NOT 46, AND THE NUMBER IS DERIVED.
+                //
+                // THE PRIMARY BUTTON HAS TO LAND WHERE CONTINUE LANDS. Every other onboarding step
+                // puts its button 50pt off the bottom; this step has a second, quieter button under
+                // it, so the same 46 put "Remind me" 36pt HIGHER than the Continue a reader has
+                // just tapped through four times — close enough to "No thanks" that anyone moving
+                // fast taps the wrong one. The ask reads as a dark pattern by accident.
+                //
+                // Working up from the bottom: 10 + 26 for "No thanks" + 14 of inner spacing puts
+                // the primary's lower edge back at 50. The step dots follow for free, because they
+                // sit a fixed 20 above the primary on every screen — so 121 off the bottom here and
+                // 121 everywhere else, and nothing in the control block moves between steps.
+                .padding(.bottom, OnboardingLayout.secondaryCtaBottomInset)
             }
 
             if showSystemAlert {
@@ -383,7 +447,6 @@ struct OnboardingReminderStep: View {
             }
         }
         .animation(.easeInOut(duration: 0.15), value: showSystemAlert)
-        .onAppear { now = Date() }
     }
 
     /// Ask for real, and schedule only on a grant.
@@ -408,7 +471,321 @@ struct OnboardingReminderStep: View {
     }
 }
 
+// MARK: - First-session timeline
+
+/// The two-step plan: a baseline session, then Smart Sessions forever after.
+///
+/// STATIC ILLUSTRATION, DELIBERATELY. The session in step 2 is hardcoded and identical for
+/// everyone — at this point in onboarding there is no training history to generate from, and a
+/// screen that called the generator would be slow, would fail offline, and would show a different
+/// session to every reader. The same decision the paywall's demo session makes, for the same
+/// reasons.
+///
+/// ALWAYS THE FIVE FUNDAMENTALS in step 1, even for a user who added accessories on the lift
+/// selection step. The baseline is what unlocks a Strength Tier, and that is defined by the five.
+private struct FirstSessionTimeline: View {
+    let intent: NextSessionIntent
+
+    /// Rail geometry. The marker column is this wide and the connecting line runs down its centre.
+    private static let railWidth: CGFloat = 12
+    private static let markerSize: CGFloat = 10
+    /// Gap between the two steps. The rail has to bridge it, so it is referenced rather than
+    /// written twice — see the background below.
+    ///
+    /// 40, up from 26 then 18. With the subline gone this step has room to spend, and the gap is
+    /// the only thing separating two halves that otherwise look alike — a caps label over a title
+    /// over content, twice. Widening it is what makes them read as two moments rather than as one
+    /// list with a line down the side.
+    ///
+    /// Measured from the bottom of the five ring icons to the top of "EVERY SESSION AFTER".
+    /// 46, up from 40. The card around this timeline gave the two steps a shared edge, and inside
+    /// one the gap that separates them has to work harder than it did against open background —
+    /// two labelled blocks inside a single box read as one list unless the space between them is
+    /// clearly larger than the space within either.
+    private static let stepGap: CGFloat = 46
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // ONE LINE WHERE THERE WERE TWO. "Your baseline" over "One set of each lift unlocks
+            // your Strength Tier." said the same thing twice — the title named the idea and the
+            // line underneath explained it, on a step whose five icons were already doing the
+            // explaining. The merged sentence states the deal and the icons show the lifts.
+            step(
+                marker: filledDot,
+                label: intent.sessionOneLabel,
+                title: "Five sets to unlock your Strength Tier.",
+                bridgesToNext: true
+            ) {
+                HStack(spacing: 11) {
+                    ForEach(TrendsCalculator.fundamentalExercises, id: \.id) { lift in
+                        LiftRingIcon(icon: lift.icon)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, 10)
+            }
+
+            step(
+                marker: hollowRing,
+                label: "EVERY SESSION AFTER",
+                title: "Smart Sessions, built for you",
+                bridgesToNext: false
+            ) {
+                VStack(spacing: 0) {
+                    SampleSessionRow(
+                        icon: "DeadliftIcon",
+                        name: "Deadlifts",
+                        efforts: [.easy, .easy, .moderate, .moderate, .hard, .progress],
+                        reason: "Ready for a new best."
+                    )
+                    Divider().overlay(Color.white.opacity(0.08))
+                    // LONGER AND WITH MORE IN IT THAN THE DEADLIFT ROW, but no progress tile —
+                    // only one lift in a session carries the amber, and spending it twice would
+                    // say the app asks for a new best on everything at once.
+                    SampleSessionRow(
+                        icon: "BenchPressIcon",
+                        name: "Bench Press",
+                        efforts: [.easy, .moderate, .moderate, .moderate, .hard],
+                        reason: "Build volume."
+                    )
+                    Divider().overlay(Color.white.opacity(0.08))
+                    // THREE LIFTS, WHICH IS A REAL SESSION. The contract says `session.items` is
+                    // "one to five entries, one per lift, never repeats a lift", so three sits in
+                    // the middle of what the generator actually returns — two looked like a
+                    // sample and five would not fit.
+                    //
+                    // A vertical press, after a hinge and a horizontal press: three patterns, no
+                    // overlap, which is the shape a sensible day takes. And the reason NAMES A
+                    // CAUSE rather than describing the work, matching the contract's own example
+                    // ("Five days since your last pull") — that is the thing being sold here.
+                    SampleSessionRow(
+                        icon: "OverheadPressIcon",
+                        name: "Overhead Press",
+                        efforts: [.easy, .moderate, .moderate],
+                        reason: "Five days since you pressed."
+                    )
+                }
+                // NO VERTICAL PADDING HERE, AND THAT IS THE FIX. Each row already pads itself
+                // by 11; this added 10 more to the FIRST row's top and the LAST row's bottom and
+                // nothing in between, so the outer edges got 21 while the divider got 11. The
+                // result was two blocks each shoved toward the divider — too much air above
+                // "Deadlifts", too little under it, and the mirror of that on "Bench Press".
+                //
+                // At zero the rows own their spacing entirely: 11 above and below each, so each
+                // is centred in its own band and the divider sits midway between them.
+                .padding(.horizontal, 12)
+                .background(
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(Color(white: 0.10))
+                )
+                // Amber, and faint. The card is an illustration of the thing being sold, so it
+                // takes the accent — but at full strength the border would outrank the set tiles
+                // inside it, which are the part doing the explaining.
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .strokeBorder(Color.appAccent.opacity(0.30), lineWidth: 1)
+                )
+                // On top of the stack's own 5pt, so the card reads as an illustration BELOW the
+                // title rather than as the title's own background.
+                .padding(.top, 8)
+            }
+        }
+    }
+
+    // MARK: Rail
+
+    private var filledDot: some View {
+        Circle()
+            .fill(Color.appAccent)
+            .frame(width: Self.markerSize, height: Self.markerSize)
+    }
+
+    /// Hollow, because this step has not happened yet and will not happen once — it is the
+    /// state the app settles into. A second filled dot would read as a second event.
+    private var hollowRing: some View {
+        Circle()
+            .strokeBorder(Color.appAccent, lineWidth: 1.5)
+            .frame(width: Self.markerSize, height: Self.markerSize)
+    }
+
+    @ViewBuilder
+    private func step<Marker: View, Content: View>(
+        marker: Marker,
+        label: String,
+        title: String,
+        bridgesToNext: Bool,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            marker
+                .frame(width: Self.railWidth, alignment: .center)
+                // Centres the marker on the label's cap height rather than its line box, so the
+                // dot reads as level with the text beside it.
+                .padding(.top, 3)
+
+            // 8, UP FROM 5. Label, title, content — three things at three sizes, and at 5 they
+            // read as one paragraph with the first line in caps. The card has the room: this slot
+            // sits between two flexible spacers that were absorbing it anyway.
+            VStack(alignment: .leading, spacing: 8) {
+                Text(label)
+                    .font(.system(size: 12, weight: .semibold))
+                    .tracking(1.6)
+                    .foregroundStyle(Color.appAccent)
+
+                Text(title)
+                    .font(.interSemiBold(size: 17))
+                    .foregroundStyle(.white)
+
+                content()
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(.bottom, bridgesToNext ? Self.stepGap : 0)
+        // THE RAIL IS A BACKGROUND, NOT A STACK SIBLING. Drawn behind the row it belongs to, it
+        // takes that row's height automatically — including the bottom padding above, which is
+        // what carries the line across the gap and into the next marker. A `Rectangle` in a
+        // `VStack` beside the marker would have to be told a height nobody knows at build time.
+        .background(alignment: .topLeading) {
+            if bridgesToNext {
+                Rectangle()
+                    .fill(Color.white.opacity(0.12))
+                    .frame(width: 1)
+                    .padding(.leading, (Self.railWidth - 1) / 2)
+                    .padding(.top, Self.markerSize + 5)
+            }
+        }
+    }
+}
+
+/// A fundamental in a gold ring. Lifted from the retired "Find Your Starting Strength" step, at
+/// about two-thirds the size and without its label or checkmark — here the five are one statement
+/// ("a set of each"), not five things to be completed individually.
+/// INTERNAL, NOT PRIVATE, since `ActiveSetPlanDetailView` draws the same ringed icons. Worth
+/// sharing rather than copying for `glyphOverrides` alone — the overhead-press artwork carries
+/// more internal margin than the others and needs a correction a second copy would forget.
+struct LiftRingIcon: View {
+    let icon: String
+
+    private static let ringSize: CGFloat = 50
+    private static let glyphSize: CGFloat = 26
+
+    /// Glyphs that draw visually smaller than the rest at the same frame, and the size that
+    /// evens them up.
+    ///
+    /// THE FRAME IS NOT THE PICTURE. `scaledToFit` matches bounding boxes, and the overhead press
+    /// artwork carries more empty margin inside its own than the other four — so at an identical
+    /// frame it renders noticeably smaller. The same correction `OnboardingFiveLiftsConcept`
+    /// makes for the opposite case, where three glyphs are shrunk to match.
+    private static let glyphOverrides: [String: CGFloat] = [
+        "OverheadPressIcon": 30
+    ]
+
+    var body: some View {
+        ZStack {
+            Circle().fill(Color.appAccent.opacity(0.18))
+            Circle().strokeBorder(Color.appAccent, lineWidth: 1.5)
+            Image(icon)
+                .resizable()
+                .scaledToFit()
+                .frame(width: glyph, height: glyph)
+                .foregroundStyle(Color.appAccent)
+        }
+        .frame(width: Self.ringSize, height: Self.ringSize)
+    }
+
+    private var glyph: CGFloat {
+        Self.glyphOverrides[icon] ?? Self.glyphSize
+    }
+}
+
+/// One lift in the sample Smart Session. A compact form of the paywall's demo row: icon, name,
+/// set tiles and the reason — without the tier label or the progress bar, which need a history
+/// this reader does not have yet.
+private struct SampleSessionRow: View {
+    let icon: String
+    let name: String
+    let efforts: [EffortMode]
+    let reason: String
+
+    private static let glyphSize: CGFloat = 26
+    /// Same correction `LiftRingIcon` makes, for the same asset and the same reason: the overhead
+    /// press artwork carries more empty margin inside its bounding box than the others, so at an
+    /// equal frame it draws visibly smaller.
+    private static let glyphOverrides: [String: CGFloat] = ["OverheadPressIcon": 30]
+
+    private var glyph: CGFloat { Self.glyphOverrides[icon] ?? Self.glyphSize }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 9) {
+            Image(icon)
+                .resizable()
+                .scaledToFit()
+                .frame(width: glyph, height: glyph)
+                .foregroundStyle(Color.appAccent)
+                .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .center, spacing: 8) {
+                    Text(name)
+                        .font(.interSemiBold(size: 15))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    HStack(spacing: 3) {
+                        ForEach(Array(efforts.enumerated()), id: \.offset) { _, effort in
+                            RoundedRectangle(cornerRadius: 2)
+                                // `EffortMode.tileColor`, so these cannot drift from the tiles the
+                                // Lift tab draws for a real set.
+                                .fill(effort.tileColor)
+                                .frame(width: 11, height: 11)
+                        }
+                    }
+                }
+
+                Text(reason)
+                    .font(.inter(size: 13))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        // 11, UP FROM 7. This is half the gap on each side of the divider, so it is what decides
+        // whether two lifts read as two entries or as one block with a line through it.
+        .padding(.vertical, 11)
+    }
+}
+
 // MARK: - Shared chrome
+
+/// The onboarding flow's control-block geometry, in one place.
+///
+/// SIX STEPS DRAW THEIR OWN CTA and they were each carrying their own copy of these numbers. Two
+/// had drifted — one gap of 24 where the rest used 20, one of 16 — and the result was a button that
+/// moved between screens whose only job is to be tapped in sequence. Six literals cannot be kept
+/// equal by inspection; one constant cannot drift.
+///
+/// If the CTA ever needs to move — to line up with the paywall's own, say — this is the single edit.
+enum OnboardingLayout {
+    /// Distance from the primary CTA's lower edge to the bottom of the safe area.
+    static let ctaBottomInset: CGFloat = 50
+
+    /// For the one step with a quieter button UNDER its primary — the reminder's "No thanks".
+    ///
+    /// DERIVED, NOT CHOSEN. The primary still has to land on `ctaBottomInset` like every other
+    /// step, so what goes under it is that inset minus everything below the primary: the secondary
+    /// button's own height and the gap between them. Writing a second literal here is how the
+    /// reminder step ended up 36pt out in the first place.
+    static let secondaryCtaGap: CGFloat = 14
+    static let secondaryCtaHeight: CGFloat = 26
+    static var secondaryCtaBottomInset: CGFloat {
+        ctaBottomInset - secondaryCtaGap - secondaryCtaHeight
+    }
+
+    /// Gap between the page dots and the primary CTA.
+    static let dotsToCtaGap: CGFloat = 20
+}
 
 /// The progress dots the later onboarding steps each render for themselves.
 struct OnboardingStepDots: View {
@@ -469,6 +846,9 @@ private struct SessionOptionCard: View {
 /// A drawn replica of a delivered iOS notification, showing the exact copy the user
 /// would receive. Uses iOS banner styling, not app styling — it represents something
 /// the system renders, not something we draw.
+/// NO LONGER ON THE REMINDER STEP — the timeline replaced it on 2026-12-04. Still built, still
+/// used by `SessionIntentMockFlow`, and the only rendering of what the notification actually looks
+/// like, so it is kept rather than deleted.
 private struct NotificationPreviewBanner: View {
     let timeLabel: String
     /// Named `message`, not `body` — the latter collides with SwiftUI's `var body`.
@@ -674,7 +1054,7 @@ struct SessionIntentMockFlow: View {
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 32)
-            .padding(.bottom, 50)
+            .padding(.bottom, OnboardingLayout.ctaBottomInset)
         }
     }
 

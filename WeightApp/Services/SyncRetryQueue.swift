@@ -354,16 +354,26 @@ class SyncRetryQueue {
         return loadEstimated1RMOperations()
     }
 
-    func incrementEstimated1RMRetryCount(for estimated1RMId: UUID) {
+    /// Counts a failed attempt. **Returns true if that exhausted the budget and the operation
+    /// was dropped**, meaning the record is now permanently lost.
+    ///
+    /// The sibling increment methods return nothing, which is why a dropped record has always
+    /// been invisible outside the log. Reporting that is `SyncService`'s job, not this type's —
+    /// returning a flag keeps this file a pure store with no dependency on Sentry.
+    @discardableResult
+    func incrementEstimated1RMRetryCount(for estimated1RMId: UUID) -> Bool {
         var operations = loadEstimated1RMOperations()
+        var dropped = false
         if let index = operations.firstIndex(where: { $0.estimated1RMId == estimated1RMId }) {
             operations[index].retryCount += 1
             if operations[index].retryCount >= maxRetries {
                 SyncLogger.retry.info("Estimated 1RM \(estimated1RMId) dropped after \(self.maxRetries) retries")
                 operations.remove(at: index)
+                dropped = true
             }
         }
         saveEstimated1RMOperations(operations)
+        return dropped
     }
 
     func hasEstimated1RMPendingOperations() -> Bool {

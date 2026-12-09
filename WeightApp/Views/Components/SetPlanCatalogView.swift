@@ -241,7 +241,7 @@ struct SetPlanCatalogView: View {
             }
         }
         .fullScreenCover(isPresented: $showUpsell) {
-            UpsellView(initialPage: setPlansUpsellPage, source: SubscriptionConfig.UpsellSource.lockedSetPlans) { _ in showUpsell = false }
+            PremiumPaywall(source: .lockedSetPlans) { _ in showUpsell = false }
         }
         .alert("New Plan", isPresented: $showNewPlanAlert) {
             TextField("Name", text: $newPlanName)

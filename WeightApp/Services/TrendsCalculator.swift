@@ -1175,20 +1175,10 @@ struct TrendsCalculator {
             case .legend:       tierBase = 0.0
             }
 
-            var withinTierProgress = 0.0
-            if let e1rm = entry.e1rm, tier != .legend {
-                let currentMin = StrengthTierData.currentTierMinimum(
-                    name: exercise.name, tier: tier, bodyweight: bodyweight, sex: sex
-                )
-                if let nextMin = StrengthTierData.nextTierMinimum(
-                    name: exercise.name, currentTier: tier, bodyweight: bodyweight, sex: sex
-                ) {
-                    let range = nextMin - currentMin
-                    if range > 0 {
-                        withinTierProgress = min(1.0, max(0.0, (e1rm - currentMin) / range))
-                    }
-                }
-            }
+            let withinTierProgress = Self.withinTierProgress(
+                exerciseName: exercise.name, e1rm: entry.e1rm,
+                tier: tier, bodyweight: bodyweight, sex: sex
+            ) ?? 0.0
 
             let tierScore = max(0.0, tierBase - withinTierProgress * 0.2)
 
@@ -1214,6 +1204,51 @@ struct TrendsCalculator {
 
         // Fallback: everyone is over the cap — drop the gate, take the top score.
         return ranked.first?.exercise
+    }
+
+    // MARK: - Within-tier progress
+
+    /// Where an e1RM sits between the floor of its tier and the floor of the next, 0...1.
+    ///
+    /// EXTRACTED SO TWO SURFACES CANNOT DISAGREE. This expression was written inline inside
+    /// `nextFocusExercise`, where it feeds a ranking score; `LiftDetailView` draws the same number
+    /// as a progress bar. Two copies of a clamp over the same thresholds is exactly the kind of
+    /// thing that drifts when one of them is tuned.
+    ///
+    /// Returns nil where the question does not apply — Legend has no next tier, a lift with no
+    /// e1RM has no position, and a tier with no threshold data cannot be placed.
+    static func withinTierProgress(
+        exerciseName: String,
+        e1rm: Double?,
+        tier: StrengthTier,
+        bodyweight: Double,
+        sex: BiologicalSex
+    ) -> Double? {
+        guard let e1rm, tier != .legend else { return nil }
+
+        let currentMin = StrengthTierData.currentTierMinimum(
+            name: exerciseName, tier: tier, bodyweight: bodyweight, sex: sex
+        )
+        guard let nextMin = StrengthTierData.nextTierMinimum(
+            name: exerciseName, currentTier: tier, bodyweight: bodyweight, sex: sex
+        ), nextMin > currentMin else { return nil }
+
+        return min(1.0, max(0.0, (e1rm - currentMin) / (nextMin - currentMin)))
+    }
+
+    /// What is still to lift before the next tier, or nil if there is no next tier.
+    static func remainingToNextTier(
+        exerciseName: String,
+        e1rm: Double?,
+        tier: StrengthTier,
+        bodyweight: Double,
+        sex: BiologicalSex
+    ) -> Double? {
+        guard let e1rm, tier != .legend else { return nil }
+        guard let nextMin = StrengthTierData.nextTierMinimum(
+            name: exerciseName, currentTier: tier, bodyweight: bodyweight, sex: sex
+        ) else { return nil }
+        return max(0, nextMin - e1rm)
     }
 
     // MARK: - Strength Milestones (Tier-Based)
@@ -1243,6 +1278,76 @@ struct TrendsCalculator {
         let currentTier: StrengthTier
         let achievedCount: Int
         let totalCount: Int
+    }
+
+    /// The milestone ladder for ONE exercise — every tier, novice through legend.
+    ///
+    /// A DIFFERENT SLICE OF THE SAME GRID. The `MilestoneResult` builders below group by tier and
+    /// list all five fundamentals inside each; `LiftDetailView` needs the opposite cut, one lift
+    /// across all six tiers. Same `TierMilestone` element either way, so the badge rendering is
+    /// shared rather than reimplemented.
+    ///
+    /// THE RULES ARE MIRRORED FROM THOSE BUILDERS and must stay that way — novice is binary on
+    /// "has logged anything" with the beginner threshold standing in as its weight, progress is
+    /// measured from zero toward the absolute target rather than within the previous band, and
+    /// bodyweight-relative targets are labelled as multiples. If those ever diverge the same lift
+    /// would report different milestones on two screens.
+    ///
+    /// Worth knowing: the three `MilestoneResult` overloads already carry three copies of this
+    /// logic between them. This is a fourth, and the honest fix is to extract one rule function —
+    /// left alone here because touching all three is a bigger change than this view needs.
+    static func strengthMilestones(
+        forExerciseNamed exerciseName: String,
+        exerciseIcon: String,
+        e1rm: Double,
+        bodyweight: Double,
+        sex: BiologicalSex
+    ) -> [TierMilestone] {
+        let tiers: [StrengthTier] = [.novice, .beginner, .intermediate, .advanced, .elite, .legend]
+        guard let sexThresholds = StrengthTierData.thresholds[exerciseName]?[sex] else { return [] }
+
+        return tiers.compactMap { tier -> TierMilestone? in
+            guard let threshold = sexThresholds[tier] else { return nil }
+
+            let targetLbs: Double
+            let targetLabel: String
+
+            if tier == .novice {
+                // Novice is "you have started", not a weight — the beginner threshold is carried
+                // only so the badge has a number behind it if anything ever needs one.
+                targetLbs = (sexThresholds[.beginner]?.min ?? 0) * bodyweight
+                targetLabel = "≥1 set"
+            } else if threshold.isAbsolute {
+                targetLbs = threshold.min
+                targetLabel = "\(Int(threshold.min.rounded()))"
+            } else {
+                targetLbs = threshold.min * bodyweight
+                targetLabel = threshold.min == floor(threshold.min)
+                    ? "\(Int(threshold.min))× BW"
+                    : "\(String(format: "%g", threshold.min))× BW"
+            }
+
+            let achieved: Bool
+            let progress: Double
+            if tier == .novice {
+                achieved = e1rm > 0
+                progress = e1rm > 0 ? 1 : 0
+            } else {
+                achieved = targetLbs > 0 && e1rm >= targetLbs
+                progress = targetLbs > 0 ? min(e1rm / targetLbs, 1) : 0
+            }
+
+            return TierMilestone(
+                exerciseName: exerciseName,
+                exerciseIcon: exerciseIcon,
+                targetLbs: targetLbs,
+                targetLabel: targetLabel,
+                isAbsoluteTarget: threshold.isAbsolute,
+                currentE1RMLocalCache: e1rm,
+                achieved: achieved,
+                progress: progress
+            )
+        }
     }
 
     static func strengthMilestones(

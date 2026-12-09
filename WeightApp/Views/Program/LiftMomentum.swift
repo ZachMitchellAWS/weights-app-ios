@@ -104,6 +104,34 @@ enum LiftMomentum {
 
     /// Classify one set against the e1RM standing immediately before it.
     ///
+    /// The effort a PLANNED set asks for, from its persisted key.
+    ///
+    /// BOTH SPELLINGS OF A PROGRESS SET ARE ACCEPTED, and that is not defensive clutter.
+    /// `SetPlan.effortSequence` persists `"pr"`; the backend payload and the generator prompt use
+    /// `"progress"`. `SessionDraftService.hasProgressSet` documents the split and warns that
+    /// matching one spelling "would compile, read correctly, and silently never fire" — which for
+    /// this function would mean a progress set quietly weighted as nothing.
+    ///
+    /// FOR PROJECTING, NOT FOR SCORING. `effort(weight:reps:priorE1RM:)` above measures what a set
+    /// actually was; this reads what the plan intends, which is all that is knowable about a set
+    /// nobody has done yet.
+    static func plannedEffort(forKey key: String) -> Effort {
+        switch key {
+        case "easy":              return .easy
+        case "moderate":          return .moderate
+        case "hard":              return .hard
+        case "redline":           return .nearMax
+        case "pr", "progress":    return .progress
+        default:                  return .moderate
+        }
+    }
+
+    /// Whether a planned sequence contains a progress set — see `plannedEffort(forKey:)` on why
+    /// both spellings are tested.
+    static func sequenceHasProgressSet(_ sequence: [String]) -> Bool {
+        sequence.contains { $0 == "pr" || $0 == "progress" }
+    }
+
     /// `prior <= 0` is the baseline case and is GUARDED, not incidental: `estimate / 0` is
     /// +infinity in Swift, which falls straight through to the near-max band and would score
     /// a brand-new user's first deadlift at 0.80.
@@ -130,13 +158,19 @@ enum LiftMomentum {
     ///
     /// Computed for all five in one pass because every caller wants the whole row, and doing
     /// it per lift would re-scan and re-sort the same set list five times.
+    /// `limitedTo` widens the scan past the five fundamentals. DEFAULTED TO NIL so every
+    /// existing caller keeps the exact behaviour it had — the Analytics widget and
+    /// `ProgramMockView` both want the five and only the five. The Body tab passes a larger set
+    /// because its basket can hold lifts the strength tiers do not cover, and a lift in the basket
+    /// with permanently zero heat would read as "never trained" no matter how hard it was worked.
     static func heatByExercise(
         sets: [LiftSet],
         estimated1RMs: [Estimated1RM],
+        limitedTo: Set<UUID>? = nil,
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> [UUID: Double] {
-        let fundamentalIds = Set(TrendsCalculator.fundamentalExercises.map(\.id))
+        let fundamentalIds = limitedTo ?? Set(TrendsCalculator.fundamentalExercises.map(\.id))
         let today = calendar.startOfDay(for: now)
         guard let windowStart = calendar.date(byAdding: .day, value: -(windowDays - 1), to: today)
         else { return [:] }
@@ -183,12 +217,14 @@ enum LiftMomentum {
     /// Unbounded, unlike `heatByExercise`'s window: the heat gauge stops caring past
     /// fourteen days, but "47 days" is exactly the number someone wants to see when a lift
     /// has gone cold.
+    /// `limitedTo` widens the scan past the five fundamentals — see `heatByExercise`.
     static func daysSinceLastTrained(
         sets: [LiftSet],
+        limitedTo: Set<UUID>? = nil,
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> [UUID: Int] {
-        let fundamentalIds = Set(TrendsCalculator.fundamentalExercises.map(\.id))
+        let fundamentalIds = limitedTo ?? Set(TrendsCalculator.fundamentalExercises.map(\.id))
         let today = calendar.startOfDay(for: now)
 
         var newest: [UUID: Date] = [:]
@@ -341,13 +377,58 @@ enum LiftMomentum {
     /// Easing lifts the bottom of the range into visible amber while leaving the top alone,
     /// so "some" and "none" are distinguishable at a glance — which is the only comparison
     /// this control has to support.
+    ///
+    /// TRIED IN RED-ORANGE and reverted, to match the Body tab's Trained reading — the two do
+    /// ask the same question. Amber won on the LOW END: at 20-40% heat the red read as a muted
+    /// brick, which is a weaker "barely trained" signal than the olive-gold it replaced, and
+    /// that band is most of what this control has to communicate. Due→Worked and Trained
+    /// therefore differ in colour on purpose; they are not being kept in sync.
+    /// The Due -> Worked scale. RED-ORANGE, NOT THE APP ACCENT.
+    ///
+    /// Every surface that answers "how recently was this trained" now ends at the same colour —
+    /// the Lift tab's recency lens and its key, the Analytics Training Status widget, the Body
+    /// tab's lift rows, and the Body tab's TRAINED figure, which has always been red-orange
+    /// because `MuscleMapReading.training` names it directly.
+    ///
+    /// THEY WERE NOT THE SAME, AND EVERY COMMENT SAID THEY WERE. This defaulted to `accentRamp`,
+    /// so four of those five surfaces ran to amber while the figure they claim to match ran to
+    /// red — the Body tab row says "same function as the Trained figure and key" directly above
+    /// a call that did something else. Reading it off `MuscleMapReading` makes the claim true
+    /// rather than aspirational.
+    ///
+    /// AMBER STILL MEANS COVERAGE, which is the reason this matters. `MuscleMapReading.coverage`
+    /// points at `accentRamp` deliberately: coverage asks "do your lifts reach this muscle",
+    /// recency asks "when did you last train it". Two questions, two colours — and while both
+    /// ran to amber, the app was answering them in the same ink.
     static func tint(_ heat: Double) -> Color {
+        tint(heat, toward: MuscleMapReading.redOrangeRamp)
+    }
+
+    /// `Color.appAccent`'s components, as the ramp's default top end. Also the Body tab's
+    /// COVERAGE ramp, which points here rather than restating the colour.
+    ///
+    /// Written out rather than read back off `Color.appAccent` so the generalised function below
+    /// returns bit-identical results to the version that had these inline — pulling components
+    /// out of a `Color` round-trips through a colour space and is not guaranteed to.
+    static let accentRamp = (red: 1.000, green: 0.784, blue: 0.314)
+
+    /// The same curve toward a different colour, for scales that are not about training heat.
+    ///
+    /// ADDED FOR THE BODY TAB'S COVERAGE KEY, which needs the identical ramp in teal: coverage runs
+    /// from "no lift in your basket touches this" to "primary mover", which is a different question
+    /// from recency and has to look different, but is the same shape of answer. Generalising here
+    /// rather than reproducing the curve at the call site is the only way the two keys cannot drift.
+    static func tint(
+        _ heat: Double,
+        toward target: (red: Double, green: Double, blue: Double)
+    ) -> Color {
         let t = pow(min(max(heat, 0), 1), 0.7)
-        // Endpoints: white 0.22 (the app's standard inactive glyph) → Color.appAccent.
+        // Low end is white 0.22 — the app's standard inactive glyph — for every ramp.
+        let base = 0.22
         return Color(
-            red:   0.22 + (1.000 - 0.22) * t,
-            green: 0.22 + (0.784 - 0.22) * t,
-            blue:  0.22 + (0.314 - 0.22) * t
+            red:   base + (target.red - base) * t,
+            green: base + (target.green - base) * t,
+            blue:  base + (target.blue - base) * t
         )
     }
 }

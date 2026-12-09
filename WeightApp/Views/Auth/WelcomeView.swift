@@ -4,6 +4,15 @@
 //
 //  Created by Zach Mitchell on 2/17/26.
 //
+//  SUPERSEDED 2026-12-04 by `WelcomeViewV2`, which is what a fresh install now opens on. Kept
+//  whole, and kept building, so a revert is a one-line change at the `showWelcome` branch in
+//  `WeightAppApp.swift` rather than a trip through git.
+//
+//  NOT DEAD CODE: More -> Developer -> Flows & Previews -> "Welcome Screen (Previous)" presents
+//  it, which is how the two get compared side by side. Deleting it breaks that row.
+//
+//  What it does that the new screen deliberately does not: a staggered entrance, held back until
+//  the splash clears via `splashVisible`, with the button arriving last at about 0.9s.
 
 import SwiftUI
 

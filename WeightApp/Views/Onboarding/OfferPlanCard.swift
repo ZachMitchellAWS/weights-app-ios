@@ -82,8 +82,13 @@ struct OfferPlanCard: View {
                     // hairline at the font's own weight, cannot be thickened independently of
                     // its colour, and is dead straight. See `CurvedStrike`.
                     if let strikePrice {
+                        // 22, MATCHING THE PRICE BESIDE IT. At 19 it was the smaller number AND the
+                        // struck one, and a 2pt bowed line across small Bebas digits closes up the
+                        // counters until the figure is genuinely hard to read — the mark was
+                        // cancelling the number's legibility as well as its meaning. Equal size
+                        // leaves the strike to do the cancelling on its own, which is its job.
                         Text(strikePrice)
-                            .font(.bebasNeue(size: 19))
+                            .font(.bebasNeue(size: 22))
                             .foregroundStyle(.white.opacity(0.55))
                             .overlay {
                                 CurvedStrike()
@@ -95,6 +100,7 @@ struct OfferPlanCard: View {
                     Text(price)
                         .font(.bebasNeue(size: 22))
                         .foregroundStyle(.white)
+
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -116,8 +122,23 @@ struct OfferPlanCard: View {
                 Spacer(minLength: 4)
 
                 if let badge {
+                    // `.system(_:weight:)`, NOT `.interSemiBold`, AND THE REASON IS A BUG.
+                    //
+                    // `Font.interSemiBold` asks for the PostScript name "Inter-SemiBold". The
+                    // bundled faces are `Inter18pt-SemiBold` and `Inter18pt-Regular` — read off
+                    // the files' own name tables — so neither helper resolves, and `.custom`
+                    // falls back to San Francisco AT THE DEFAULT WEIGHT. Every `.interSemiBold`
+                    // call in the app is therefore drawing regular-weight SF, which is why this
+                    // badge read as too light to be a badge.
+                    //
+                    // Fixed here rather than in `Font+Custom` deliberately: correcting the helper
+                    // would switch roughly 275 call sites from SF to Inter and turn on a semibold
+                    // that has never actually been applied — a typography change across the whole
+                    // app, not a fix to this capsule. A system font with an explicit weight is
+                    // the one thing guaranteed to render bold here and change nothing else.
                     Text(badge)
-                        .font(.interSemiBold(size: 9))
+                        .font(.system(size: 9, weight: .heavy))
+                        .tracking(0.2)
                         .foregroundStyle(.black)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)

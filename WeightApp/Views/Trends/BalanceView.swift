@@ -190,8 +190,8 @@ struct BalanceView: View {
             await refreshTierUnlockAudio()
         }
         .fullScreenCover(isPresented: $showUpsell) {
-            UpsellView(initialPage: SubscriptionConfig.upsellPage(for: SubscriptionConfig.balanceTitle),
-                       source: SubscriptionConfig.UpsellSource.lockedBalance) { _ in showUpsell = false }
+            // `initialPage` dropped: the unified paywall has no carousel to open on a page.
+            PremiumPaywall(source: .lockedBalance) { _ in showUpsell = false }
         }
         .fullScreenCover(isPresented: $showInsightUpsell) {
             // Weekly Progress Narratives no longer has a carousel page of its own — it was
@@ -199,7 +199,7 @@ struct BalanceView: View {
                 // default page rather than at a page about this feature. Stated explicitly
                 // instead of leaning on `upsellPage(for:)`'s fallback, which would resolve to
                 // the same number silently and read like an oversight.
-                UpsellView(source: SubscriptionConfig.UpsellSource.strengthInsight) { _ in showInsightUpsell = false }
+                PremiumPaywall(source: .strengthInsight) { _ in showInsightUpsell = false }
         }
     }
 

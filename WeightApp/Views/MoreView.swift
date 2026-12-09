@@ -12,17 +12,40 @@ import StoreKit
 enum MoreDestination: Hashable {
     case settings
     case resources
+    /// The Analytics feed, which lost its tab to the Body tab and lives here instead.
+    case analytics
+    /// The set history, which used to be a drill-down reached from a small clock icon at the top
+    /// of the Analytics tab. Promoted to an entry of its own: it is a destination people look for
+    /// by name, not a mode of the analytics feed.
+    case history
 }
 
 struct MoreView: View {
     @ObservedObject var authViewModel: AuthViewModel
     @ObservedObject var selectedSetData: SelectedSetData
+
+    /// REQUIRED BY `HistoryView`, which sends you to the Lift tab when you tap a logged set. Every
+    /// other tab already receives this; More did not, because nothing in it navigated out of the
+    /// tab until history moved here.
+    @Binding var selectedTab: AppTab
     @State private var navigationPath = NavigationPath()
     @Environment(\.modelContext) private var modelContext
     @Environment(\.requestReview) private var requestReview
     @Query private var userPropertiesItems: [UserProperties]
     @Query private var entitlementRecords: [EntitlementGrant]
     @Query(filter: #Predicate<Exercise> { !$0.deleted }) private var exercises: [Exercise]
+
+    /// Only ever asked `.isEmpty`, to decide whether the Progress Card row is usable.
+    ///
+    /// Deliberately NOT a copy of `AnalyticsView.setsDescriptor`, which pulls six months of
+    /// sets because it draws charts from them. The More tab draws nothing from this, so it
+    /// fetches a single row; `ReportCardGenerator` does its own fetching when it actually runs.
+    private static var anySetDescriptor: FetchDescriptor<LiftSet> {
+        var descriptor = FetchDescriptor<LiftSet>(predicate: #Predicate { !$0.deleted })
+        descriptor.fetchLimit = 1
+        return descriptor
+    }
+    @Query(anySetDescriptor) private var anyLoggedSets: [LiftSet]
 
     @State private var showAccount = false
     @State private var showDeveloper = false
@@ -60,6 +83,13 @@ struct MoreView: View {
     @State private var showUpsellPreview = false
     @State private var showFirstWeekPaywall = false
     @State private var showIntroOfferPaywall = false
+    @State private var showBodyMapPaywall = false
+    @State private var showLegacyWelcomePreview = false
+    @State private var showFigureCapture = false
+    @State private var showGapViewports = false
+    /// Which retired onboarding step is being previewed, if any. `Identifiable`, so the sheet
+    /// rebuilds when the selection changes rather than reusing the first one opened.
+    @State private var retiredStep: RetiredOnboardingStep?
     /// Developer-menu preview of the carousel paywall. Separate from `showUpsellPreview`, which
     /// is the real More-tab header CTA and now opens the intro-offer screen.
     @State private var showCarouselPreview = false
@@ -90,10 +120,23 @@ struct MoreView: View {
     @State private var syncFailed = false
     @State private var copiedToast: String?
     @State private var showAPIValidation = false
+    /// The muscle-involvement studio — see `MuscleInvolvementStudio` for why it exists.
+    @State private var showMuscleStudio = false
+    /// The lift-detail screen on invented data — see `LiftDetailDevPreview`.
+    @State private var showLiftDetailPreview = false
+    /// The set-plan detail on invented data — see `ActiveSetPlanDetailDevPreview`. The real screen
+    /// needs a live session, which is not something a screenshot can wait for.
+    @State private var showSetPlanDetailPreview = false
     @State private var isExportingIdealCard = false
     @State private var idealCardExportResult: String?
     @State private var showIdealCardShareSheet = false
     @State private var idealCardImage: UIImage?
+
+    // Progress Card, promoted out of the Analytics feed into its own More entry.
+    @State private var isGeneratingProgressCard = false
+    @State private var showProgressCardUpsell = false
+    @State private var showProgressCardShareSheet = false
+    @State private var progressCardImage: UIImage?
 
 
     private var userProperties: UserProperties {
@@ -106,6 +149,40 @@ struct MoreView: View {
     private var isPremium: Bool {
         if FreeOverride.isEnabled { return false }
         return PremiumOverride.isEnabled || EntitlementGrant.isPremium(entitlementRecords)
+    }
+
+    /// Mirrors `AnalyticsView.canGenerate`. The generator reads bodyweight and sex to place the
+    /// lifts against the strength tiers, so without either it would render a card with blank
+    /// ratings — worse than not offering it.
+    private var canGenerateProgressCard: Bool {
+        userProperties.bodyweight != nil
+            && userProperties.biologicalSex != nil
+            && !anyLoggedSets.isEmpty
+    }
+
+    /// Page index is the feature's array index — there is no overview page in front.
+    private var progressCardUpsellPage: Int {
+        SubscriptionConfig.upsellPage(for: SubscriptionConfig.progressCardTitle)
+    }
+
+    private func generateAndShareProgressCard() {
+        guard let bw = userProperties.bodyweight,
+              let sex = userProperties.biologicalSex else { return }
+        isGeneratingProgressCard = true
+        // Deferred a tick so the spinner actually paints before the render blocks the main
+        // thread — same reason `AnalyticsView` does it.
+        DispatchQueue.main.async {
+            progressCardImage = ReportCardGenerator.generate(
+                modelContext: modelContext,
+                bodyweight: bw,
+                biologicalSex: sex,
+                weightUnit: userProperties.preferredWeightUnit
+            )
+            isGeneratingProgressCard = false
+            if progressCardImage != nil {
+                showProgressCardShareSheet = true
+            }
+        }
     }
 
     private var isPremiumEnabled: Bool {
@@ -189,6 +266,23 @@ struct MoreView: View {
                         SettingsView()
                     case .resources:
                         ResourcesListView()
+                    case .analytics:
+                        // `AnalyticsView`, NOT `AnalyticsTabView`. The wrapper owns a
+                        // `NavigationStack` of its own — nesting one inside this view's stack gives
+                        // two navigation bars and two back buttons — and it is also where the
+                        // history drill-down lives, which now has its own row. Pushing the feed
+                        // directly sheds both.
+                        AnalyticsView()
+                            .navigationTitle("Analytics")
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbarBackground(Color.black, for: .navigationBar)
+                            .toolbarBackground(.visible, for: .navigationBar)
+                    case .history:
+                        MoreHistoryScreen(
+                            selectedSetData: selectedSetData,
+                            selectedTab: $selectedTab,
+                            weightUnit: userProperties.preferredWeightUnit
+                        )
                     }
                 }
         }
@@ -204,54 +298,36 @@ struct MoreView: View {
             Form {
                 // Branding Header
                 Section {
-                    Button {
-                        if !isPremium {
-                            showUpsellPreview = true
-                        }
-                    } label: {
-                        VStack(spacing: 0) {
-                            HStack(spacing: 16) {
-                                Image("LiftTheBullIcon")
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(width: 60, height: 60)
-                                    .foregroundStyle(Color.appLogoColor)
+                    if isPremium {
+                        // THE SUBSCRIBER'S VERSION IS UNCHANGED. `MorePremiumCard` sells
+                        // something they already have; this keeps the badge-and-name row they
+                        // have always seen. It is also not a button — there is nothing to open.
+                        HStack(spacing: 16) {
+                            Image("LiftTheBullIcon")
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 60, height: 60)
+                                .foregroundStyle(Color.appLogoColor)
 
-                                VStack(alignment: .leading, spacing: 4) {
-                                    if isPremium {
-                                        Text("Premium")
-                                            .font(.system(size: 12, weight: .semibold))
-                                            .textCase(.uppercase)
-                                            .tracking(2)
-                                            .foregroundStyle(Color.appAccent)
-                                            .padding(.horizontal, 16)
-                                            .padding(.vertical, 4)
-                                            .background(
-                                                RoundedRectangle(cornerRadius: 6)
-                                                    .strokeBorder(Color.appAccent, lineWidth: 1)
-                                            )
-                                    }
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Premium")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .textCase(.uppercase)
+                                    .tracking(2)
+                                    .foregroundStyle(Color.appAccent)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 4)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6)
+                                            .strokeBorder(Color.appAccent, lineWidth: 1)
+                                    )
 
-                                    Text("Lift the Bull")
-                                        .font(.bebasNeue(size: 28))
-                                        .foregroundStyle(.white)
-
-                                    if !isPremium {
-                                        HStack(spacing: 6) {
-                                            Image(systemName: "star.fill")
-                                            Text("Upgrade to Premium")
-                                                .lineLimit(1)
-                                            Image(systemName: "chevron.right")
-                                                .font(.caption2)
-                                        }
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(Color.appAccent)
-                                        .fixedSize(horizontal: true, vertical: false)
-                                    }
-                                }
-
-                                Spacer()
+                                Text("Lift the Bull")
+                                    .font(.bebasNeue(size: 28))
+                                    .foregroundStyle(.white)
                             }
+
+                            Spacer()
                         }
                         .padding(.vertical, 12)
                         .padding(.horizontal, 16)
@@ -261,18 +337,26 @@ struct MoreView: View {
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 12)
-                                .strokeBorder(
-                                    isPremium
-                                        ? Color.appLogoColor.opacity(0.5)
-                                        : Color.appAccent.opacity(0.3),
-                                    lineWidth: 1.5
-                                )
+                                .strokeBorder(Color.appLogoColor.opacity(0.5), lineWidth: 1.5)
                         )
-                        .contentShape(RoundedRectangle(cornerRadius: 12))
+                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+                        .listRowBackground(Color.clear)
+                    } else {
+                        MorePremiumCard { showUpsellPreview = true }
+                            // ZERO HORIZONTAL INSETS, which is what makes the card the same width
+                            // as the rows below it. Those rows set none, so their system
+                            // background fills the whole row area; this card draws its own
+                            // background, so it has to fill that area itself. The old card inset
+                            // itself by 12 and was visibly narrower than everything under it.
+                            //
+                            // Vertical insets are unchanged, so the gap to the first row is what
+                            // it has always been.
+                            // TOP INSET 0: the card reserves its own 8pt horn strip internally,
+                            // because a row clips at its content bounds and an inset is outside
+                            // them. The card's visual position is unchanged — the 8 moved inside.
+                            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 0))
+                            .listRowBackground(Color.clear)
                     }
-                    .buttonStyle(.plain)
-                    .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
-                    .listRowBackground(Color.clear)
                 }
 
                 // Account Section (Top, Expandable)
@@ -473,6 +557,94 @@ struct MoreView: View {
                     }
                 }
 
+                // Analytics, History and Progress Card
+                //
+                // ANALYTICS AND HISTORY LOST THEIR HOME when the Body tab took Analytics' slot in
+                // the tab bar. The feed is not gone and was never meant to be — see the note at
+                // `ContentView`'s commented-out tab entry — so it needs a door, and this is the
+                // tab that holds the app's other destinations.
+                //
+                // Each gets its OWN Section, not three rows in one. A shared section draws them as
+                // a single grouped card, which reads as "Analytics, and its sub-options" — exactly
+                // the hierarchy being dismantled here. They are three peers.
+                //
+                // History is a row rather than a drill-down inside Analytics: it was reached by a
+                // small clock icon above the feed, which made "where are my past sets" something
+                // you had to already know rather than something you could find.
+                Section {
+                    NavigationLink(value: MoreDestination.analytics) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "chart.line.uptrend.xyaxis")
+                                .foregroundStyle(Color.appAccent)
+                                .font(.system(size: 20))
+                            Text("Analytics")
+                                .foregroundStyle(Color.appAccent)
+                        }
+                        .padding(.horizontal, 4)
+                    }
+                }
+
+                Section {
+                    NavigationLink(value: MoreDestination.history) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .foregroundStyle(Color.appAccent)
+                                .font(.system(size: 20))
+                            Text("History")
+                                .foregroundStyle(Color.appAccent)
+                        }
+                        .padding(.horizontal, 4)
+                    }
+                }
+
+                // Progress Card is an ACTION, not a destination — it renders an image and opens
+                // the share sheet — so it is a Button, not a NavigationLink, and it carries no
+                // chevron. It was a button pinned above the Analytics feed, which filed "share my
+                // progress" under "look at my charts"; they are different intentions, and the
+                // sharing one is the one the app most wants people to reach.
+                //
+                // Same gating as the original: free users get the upsell at the Progress Card
+                // page, premium users with no bodyweight, sex or sets get a disabled row rather
+                // than a generator that would produce an empty card.
+                Section {
+                    Button {
+                        if !isPremium {
+                            AmplitudeService.shared.track(.lockedWidgetTapped(feature: "progress_card"))
+                            showProgressCardUpsell = true
+                        } else if canGenerateProgressCard {
+                            generateAndShareProgressCard()
+                        }
+                    } label: {
+                        HStack(spacing: 12) {
+                            if isGeneratingProgressCard {
+                                ProgressView()
+                                    .progressViewStyle(CircularProgressViewStyle(tint: .appAccent))
+                                    .frame(width: 20, height: 20)
+                            } else {
+                                Image(systemName: "square.and.arrow.up")
+                                    .foregroundStyle(Color.appAccent)
+                                    .font(.system(size: 20))
+                            }
+                            Text("Progress Card")
+                                .foregroundStyle(Color.appAccent)
+                            Spacer()
+                            if !isPremium {
+                                Image(systemName: "lock.fill")
+                                    .foregroundStyle(.white.opacity(0.35))
+                                    .font(.system(size: 13))
+                            }
+                        }
+                        .padding(.horizontal, 4)
+                    }
+                    .disabled(isGeneratingProgressCard || (isPremium && !canGenerateProgressCard))
+                } footer: {
+                    // Only shown when the row is disabled for a reason the user can fix. Silence
+                    // would leave a dead row with no explanation.
+                    if isPremium && !canGenerateProgressCard {
+                        Text("Log a set and set your bodyweight to share a progress card.")
+                    }
+                }
+
                 // Resources Section
                 Section {
                     NavigationLink(value: MoreDestination.resources) {
@@ -612,17 +784,27 @@ struct MoreView: View {
             .navigationBarTitleDisplayMode(.inline)
             .fullScreenCover(isPresented: $showUpsellPreview) {
                 //
-                // THE INTRO-OFFER SCREEN, NOT THE CAROUSEL, as of the repricing. The More tab
-                // header is the one entry point with no specific feature behind it — there is
-                // nothing to deep-link to, so the carousel's whole reason for being here (open
-                // on the page for the thing you just tapped) does not apply. Every OTHER
-                // touchpoint still opens the carousel, and those were left alone deliberately.
+                // NOT THE CAROUSEL, as of the repricing. The More tab header is the one entry
+                // point with no specific feature behind it — there is nothing to deep-link to,
+                // so the carousel's whole reason for being here (open on the page for the thing
+                // you just tapped) does not apply. Every OTHER touchpoint still opens the
+                // carousel, and those were left alone deliberately.
                 //
-                // No branch on offer state: the screen resolves promotional vs standard from
-                // the account's creation date and renders the right one.
-                IntroOfferPaywallView(source: SubscriptionConfig.UpsellSource.moreTab) { _ in
-                    showUpsellPreview = false
-                }
+                // No branch on offer state: both screens resolve promotional vs standard from
+                // the account's creation date and render the right one.
+                //
+                // STAGING GETS THE BODY-MAP SCREEN, PRODUCTION KEEPS THE INTRO-OFFER ONE —
+                // the same split, for the same reason, as the post-onboarding slot in
+                // `WeightAppApp`. This is a live revenue surface, and the new design has no
+                // conversion history yet; gating one entry point and not the other would also
+                // make the two impossible to compare.
+                //
+                // TO PROMOTE: delete the environment check and the `else` branch, here and at
+                // the post-onboarding call site. TO REVERT: delete the `if` branch.
+                // THE SPLIT MOVED, IT DID NOT GO. This branch is now `PremiumPaywall`, which
+                // carries the same environment gate and the same reasoning for every CTA in the
+                // app rather than just this one. Promoting is one line there.
+                PremiumPaywall(source: .moreTab) { _ in showUpsellPreview = false }
             }
             // The carousel, for Developer-menu inspection of its four pricing states. Reports
             // `.moreTab` because that is the nearest honest source — it is the entry point with
@@ -680,6 +862,38 @@ struct MoreView: View {
             // offer window from the account's creation date, so a purchase here is a real
             // purchase at whatever price the current state implies. This is the same screen
             // post-onboarding and the More tab CTA present.
+            .fullScreenCover(item: $retiredStep) { step in
+                RetiredOnboardingStepPreview(step: step)
+            }
+            // CAPTURE SURFACE, NOT A PREVIEW. Full screen with no chrome of its own, because
+            // anything this view drew — a nav bar, a close button — would land in the screenshot.
+            // Dismissed by tapping anywhere.
+            .fullScreenCover(isPresented: $showGapViewports) {
+                MuscleGapViewportGallery()
+            }
+            .fullScreenCover(isPresented: $showFigureCapture) {
+                ZStack {
+                    WelcomeViewV2(onContinue: {}, captureMode: true)
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { showFigureCapture = false }
+                }
+                .statusBarHidden()
+            }
+            .fullScreenCover(isPresented: $showLegacyWelcomePreview) {
+                // `onContinue` just dismisses here. In the real flow it advances onboarding; there
+                // is nothing to advance to from the More tab.
+                //
+                // `splashVisible: false` so its entrance animation runs immediately — the old
+                // screen holds the logo and bullets back until the splash clears, and from here
+                // there is no splash to clear.
+                WelcomeView(onContinue: { showLegacyWelcomePreview = false }, splashVisible: false)
+            }
+            .fullScreenCover(isPresented: $showBodyMapPaywall) {
+                BodyMapPaywallView(source: SubscriptionConfig.UpsellSource.bodyMapDevPreview) { _ in
+                    showBodyMapPaywall = false
+                }
+            }
             .fullScreenCover(isPresented: $showIntroOfferPaywall) {
                 IntroOfferPaywallView(source: SubscriptionConfig.UpsellSource.introOfferDevPreview) { _ in
                     showIntroOfferPaywall = false
@@ -693,6 +907,17 @@ struct MoreView: View {
             .sheet(isPresented: $showAPIValidation) {
                 APIValidationView()
             }
+            .fullScreenCover(isPresented: $showMuscleStudio) {
+                MuscleInvolvementStudio()
+            }
+            // Reads nothing from the store, so it looks identical on a fresh install — which is
+            // what makes it a screenshot surface as well as a layout check.
+            .fullScreenCover(isPresented: $showLiftDetailPreview) {
+                LiftDetailDevPreview()
+            }
+            .fullScreenCover(isPresented: $showSetPlanDetailPreview) {
+                ActiveSetPlanDetailDevPreview()
+            }
             .sheet(isPresented: $showLogExportSheet) {
                 ShareSheet(activityItems: [exportedLogText])
             }
@@ -700,6 +925,20 @@ struct MoreView: View {
                 if let image = idealCardImage {
                     ShareSheet(activityItems: [image])
                 }
+            }
+            .sheet(isPresented: $showProgressCardShareSheet) {
+                if let image = progressCardImage {
+                    // The caption ships with the image, as it did from the Analytics feed —
+                    // it is what makes a shared card legible to someone who has never heard
+                    // of the app, and dropping it would quietly weaken the share.
+                    ShareSheet(activityItems: [
+                        image,
+                        "Check out my Progress Card from Lift the Bull!" as String
+                    ])
+                }
+            }
+            .fullScreenCover(isPresented: $showProgressCardUpsell) {
+                PremiumPaywall(source: .lockedProgressCard) { _ in showProgressCardUpsell = false }
             }
             .alert("Data Populated", isPresented: $showDataPopulatedAlert) {
                 Button("OK") { }
@@ -719,9 +958,13 @@ struct MoreView: View {
             .alert("Seed Missing Exercises", isPresented: $showSeedMissingAlert) {
                 Button("OK") { }
             } message: {
+                // "queued", not "added": `seedExercises` now also returns built-ins whose
+                // template fields had drifted, so this count is everything heading for the
+                // backend, not only the insertions.
                 Text(seedMissingCount > 0
-                     ? "Added \(seedMissingCount) new exercise\(seedMissingCount == 1 ? "" : "s")."
-                     : "All exercises already exist — nothing to add.")
+                     ? "Queued \(seedMissingCount) exercise\(seedMissingCount == 1 ? "" : "s") "
+                       + "(added or corrected) for sync."
+                     : "All exercises already match the template — nothing to do.")
             }
             .alert("Seed Missing Set Plans", isPresented: $showSeedSetPlansAlert) {
                 Button("OK") { }
@@ -996,7 +1239,12 @@ struct MoreView: View {
 
                             Button {
                                 isSeedingMissing = true
-                                seedMissingCount = SeedService.seedExercises(context: modelContext).count
+                                // Queues too, now that `seedExercises` no longer syncs its own
+                                // insertions — otherwise this button would repair the device and
+                                // leave the backend still missing them.
+                                let seeded = SeedService.seedExercises(context: modelContext)
+                                SyncService.shared.queueExerciseUpserts(seeded)
+                                seedMissingCount = seeded.count
                                 isSeedingMissing = false
                                 showSeedMissingAlert = true
                             } label: {
@@ -1018,6 +1266,7 @@ struct MoreView: View {
                             Button {
                                 isSeedingSetPlans = true
                                 SeedService.seedSetPlans(context: modelContext)
+                                SyncService.shared.applyActiveSetPlanDefaultIfNeeded(context: modelContext)
                                 isSeedingSetPlans = false
                                 showSeedSetPlansAlert = true
                             } label: {
@@ -1086,6 +1335,24 @@ struct MoreView: View {
                                 }
                             }
 
+                            // Reviewing `muscle_involvement.json` on the real figure. The count
+                            // rides on the row because "how much of this is still empty" is the
+                            // question being worked on, and it is otherwise invisible from here.
+                            Button {
+                                showMuscleStudio = true
+                            } label: {
+                                HStack {
+                                    Text("Muscle Involvement")
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Text("\(MuscleActivation.byExercise.count)/\(Exercise.builtInTemplates.count)")
+                                        .font(.caption)
+                                        .foregroundStyle(.white.opacity(0.4))
+                                    Image(systemName: "figure.strengthtraining.traditional")
+                                        .foregroundStyle(Color.appAccent)
+                                }
+                            }
+
                             // MARK: Flows & Previews
                             Text("Flows & Previews")
                                 .font(.subheadline)
@@ -1117,6 +1384,147 @@ struct MoreView: View {
                                         .foregroundStyle(.primary)
                                     Spacer()
                                     Image(systemName: "arrow.counterclockwise")
+                                        .foregroundStyle(Color.appAccent)
+                                }
+                            }
+
+                            // RETIRED ONBOARDING STEPS, kept reachable on purpose.
+                            //
+                            // Each of these was built, shipped or nearly shipped, and then taken
+                            // out of the flow for pacing rather than for being wrong. Commented
+                            // out they would be invisible — nobody browses a file for removed
+                            // screens — so they would rot into code nobody dares delete and
+                            // nobody can see. This is the door that keeps them honest.
+                            //
+                            // Driven by `RetiredOnboardingStep.allCases`, so retiring another
+                            // step is adding a case there, not editing this menu.
+                            DisclosureGroup("Retired Onboarding Steps") {
+                                ForEach(RetiredOnboardingStep.allCases) { step in
+                                    Button {
+                                        retiredStep = step
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(step.title)
+                                                .foregroundStyle(.primary)
+                                            Text(step.note)
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                                .multilineTextAlignment(.leading)
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .contentShape(Rectangle())
+                                    }
+                                }
+                            }
+
+                            // The candidate gap visual for the paywall's first panel — a fixed
+                            // window onto one muscle, lit magenta. All four at once, because the
+                            // shared zoom is only correct if the body reads at one scale across
+                            // the set.
+                            Button {
+                                showGapViewports = true
+                            } label: {
+                                HStack {
+                                    Text("Muscle Gap Viewports")
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "viewfinder.circle")
+                                        .foregroundStyle(Color.appAccent)
+                                }
+                            }
+
+                            // The expanded exercise widget, maximally populated: a 205lb lifter
+                            // benching 302.50, five pounds off advanced, with a year of history
+                            // that crosses a tier band and breaks a plateau. Invented data, so it
+                            // does not depend on this account having ever logged the lift.
+                            Button {
+                                showLiftDetailPreview = true
+                            } label: {
+                                HStack {
+                                    Text("Lift Detail (sample data)")
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "chart.line.uptrend.xyaxis")
+                                        .foregroundStyle(Color.appAccent)
+                                }
+                            }
+
+                            // Writes real sets and e1RMs so the SHIPPING Lift tab can be
+                            // photographed — see `populateScreenshotData`.
+                            Button {
+                                populateScreenshotData()
+                            } label: {
+                                HStack {
+                                    Text("Populate Lift Tab (screenshot)")
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "camera.badge.ellipsis")
+                                        .foregroundStyle(Color.appAccent)
+                                }
+                            }
+
+                            // Hands the Body Map's one free look back. Install-scoped by design
+                            // (see `BodyMapAccess`), so without this the only way to see the
+                            // preview a second time is to delete the app.
+                            Button {
+                                BodyMapAccess.resetPreview()
+                                // `showCopiedToast`, not a bare assignment — it clears itself after
+                                // 1.5s. Setting `copiedToast` directly leaves the capsule up for
+                                // the life of the screen.
+                                showCopiedToast("Body Map preview reset")
+                            } label: {
+                                HStack {
+                                    Text("Reset Body Map Preview")
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "arrow.counterclockwise")
+                                        .foregroundStyle(Color.appAccent)
+                                }
+                            }
+
+                            // The session's set plan expanded: three lifts at different stages
+                            // and a visibly uneven Trained figure. Invented, because the real
+                            // screen only exists while a session is running.
+                            Button {
+                                showSetPlanDetailPreview = true
+                            } label: {
+                                HStack {
+                                    Text("Set Plan Detail (sample data)")
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "list.clipboard.fill")
+                                        .foregroundStyle(Color.appAccent)
+                                }
+                            }
+
+                            // Reference art for the marketing repo: the welcome screen's figure
+                            // alone, head-on, no glow and no type. Shares `WelcomeViewV2`'s own
+                            // geometry rather than restating it, so what is captured is exactly
+                            // what ships — see `captureMode`.
+                            Button {
+                                showFigureCapture = true
+                            } label: {
+                                HStack {
+                                    Text("Figure — Capture (no chrome)")
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "camera.viewfinder")
+                                        .foregroundStyle(Color.appAccent)
+                                }
+                            }
+
+                            // The PREVIOUS first-run screen, kept reachable after `WelcomeViewV2`
+                            // took over on 2026-12-04. Nothing routes here any more — replaying
+                            // onboarding now shows the new one — so this button is the only way to
+                            // see it, and the only way to compare the two without editing code.
+                            Button {
+                                showLegacyWelcomePreview = true
+                            } label: {
+                                HStack {
+                                    Text("Welcome Screen (Previous)")
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "clock.arrow.circlepath")
                                         .foregroundStyle(Color.appAccent)
                                 }
                             }
@@ -1163,7 +1571,8 @@ struct MoreView: View {
                             PaywallPreviewDevRows(
                                 showCarouselPreview: $showCarouselPreview,
                                 showFirstWeekPaywall: $showFirstWeekPaywall,
-                                showIntroOfferPaywall: $showIntroOfferPaywall
+                                showIntroOfferPaywall: $showIntroOfferPaywall,
+                                showBodyMapPaywall: $showBodyMapPaywall
                             )
 
                             Button {
@@ -1793,6 +2202,151 @@ struct MoreView: View {
                         }
                     }
         )
+    }
+
+
+    // MARK: - Screenshot data
+
+    /// Populates the REAL Lift tab with data worth photographing.
+    ///
+    /// NOT A MOCK VIEW, AND THAT IS THE POINT. The other developer previews clone a screen with
+    /// invented inputs; the Lift tab is `CheckInView`, 8000 lines wired to live queries, and a
+    /// clone of it would be a second implementation to keep in step. Writing real `LiftSet` and
+    /// `Estimated1RM` rows instead means the screenshot IS the product — tiers, bars, the recency
+    /// tint, the figure and the 7-day gain all computed by the shipping code from the shipping
+    /// data.
+    ///
+    /// TARGETS ARE DERIVED FROM `StrengthTierData`, not typed in. Every value below is a position
+    /// WITHIN a band for a 200lb male, resolved against the real thresholds — so if a threshold is
+    /// ever retuned this still lands where it claims to. Hardcoding 525 would silently become "some
+    /// other tier" the day the deadlift bands move.
+    ///
+    ///   Deadlifts      halfway through Advanced
+    ///   Squats         very high in Intermediate (92%)
+    ///   Bench Press    30% into Advanced
+    ///   Barbell Rows   first quarter of Elite
+    ///   Overhead Press halfway through Advanced
+    ///
+    /// BENCH IS THE ONE WITH TODAY'S WORK, because it is the lift the screenshot is taken on. It
+    /// gets a full session logged today ending in a progress set, and a history point 8 days old
+    /// 3lb below the current value — `e1rmGain30Day` takes its baseline from the newest record at
+    /// or older than the 7-day cutoff, so that is what makes the card read "up 3.00 over 7 days".
+    /// It also puts bench at the Worked end of `LiftMomentum`, since the heat is driven by sets
+    /// dated today.
+    private func populateScreenshotData() {
+        let calendar = Calendar.current
+        let now = Date()
+        let bodyweight = 200.0
+
+        /// Where in a tier to land, as a fraction of that tier's own span.
+        func target(_ name: String, _ tier: StrengthTier, _ fraction: Double) -> Double? {
+            guard let band = StrengthTierData.thresholds[name]?[.male]?[tier] else { return nil }
+            let lower = band.isAbsolute ? band.min : band.min * bodyweight
+            guard let rawMax = band.max else { return lower }
+            let upper = band.isAbsolute ? rawMax : rawMax * bodyweight
+            return lower + (upper - lower) * fraction
+        }
+
+        /// `gain` is the rise the card should report over seven days, and `daysAgo` is how old the
+        /// CURRENT record is. The two are a pair: a gain only renders if the newest record sits
+        /// INSIDE the window and the one it is measured against sits at or outside it.
+        ///
+        /// WHICH THE FIRST VERSION GOT WRONG. Every non-bench lift had both records dated 8 days
+        /// back, so `e1rmGain30Day`'s baseline lookup — newest record at or older than the cutoff —
+        /// found the current record itself and the gain came out zero. The comment claimed they
+        /// showed "a plausible gain"; they showed nothing. A gain of 0 means no record inside the
+        /// window, which is the honest state for a lift last trained over a week ago.
+        let plan: [(name: String, tier: StrengthTier, fraction: Double, gain: Double, daysAgo: Int)] = [
+            // 480 of Advanced's 450-600, and a real +5 inside the window: current record 3 days
+            // old, baseline 8 days old at 475.
+            ("Deadlifts",      .advanced,     0.20, 5.0, 3),
+            ("Squats",         .intermediate, 0.92, 0.0, 8),
+            // Bench's current record is today's progress set — see below.
+            ("Bench Press",    .advanced,     0.30, 3.0, 0),
+            ("Barbell Rows",   .elite,        0.25, 0.0, 8),
+            ("Overhead Press", .advanced,     0.50, 0.0, 8),
+        ]
+
+        for entry in plan {
+            guard let exercise = exercises.first(where: { $0.name == entry.name }),
+                  let e1rm = target(entry.name, entry.tier, entry.fraction)
+            else { continue }
+
+            let isBench = entry.name == "Bench Press"
+
+            // THE BASELINE, 8 DAYS BACK — at or older than the 7-day cutoff, which is what makes
+            // it the record the gain is measured from. Where `gain` is 0 this is the same value as
+            // the current one, so the card correctly reports no rise.
+            let priorValue = e1rm - entry.gain
+            let priorDate = calendar.date(byAdding: .day, value: -8, to: now) ?? now
+            write(exercise: exercise, e1rm: priorValue, at: priorDate, reps: 5)
+
+            // TODAY'S WORK, BENCH ONLY. Everything else is dated 8 days back and stays at the Due
+            // end of the recency ramp, which is what makes one lift reading as Worked legible.
+            if isBench {
+                let session: [(reps: Int, minutesAgo: Int)] = [
+                    (8, 48), (6, 36), (5, 24), (3, 12), (1, 2),
+                ]
+                for step in session {
+                    let date = calendar.date(byAdding: .minute, value: -step.minutesAgo, to: now) ?? now
+                    // The last set is the progress set: it is the one that produces the new best,
+                    // so its e1RM is the card's current value and the gain resolves to exactly 3.
+                    let value = step.minutesAgo == 2 ? e1rm : priorValue
+                    write(exercise: exercise, e1rm: value, at: date, reps: step.reps)
+                }
+            } else {
+                let date = calendar.date(byAdding: .day, value: -entry.daysAgo, to: now) ?? now
+                // A NEAR-MAX TOP SET, which is what a lift sitting mid-Advanced is doing on the day
+                // it goes up. Two reps rather than three: at 480 that solves to a 450lb double,
+                // which is a loadable bar and reads as the heavy single-ish effort that produced
+                // the new best — a 3-rep set at the same e1RM would be 437.5 and look like volume.
+                write(exercise: exercise, e1rm: e1rm, at: date, reps: entry.gain > 0 ? 2 : 3)
+            }
+        }
+
+        try? modelContext.save()
+        showCopiedToast("Screenshot data populated")
+    }
+
+    /// One set and its running-max e1RM row, at a given date.
+    ///
+    /// THE WEIGHT IS SOLVED BACKWARDS FROM THE TARGET, so the set row and the e1RM beside it
+    /// describe the same lift. Get this wrong and the screenshot shows 319 x 1 under a 330 e1RM.
+    ///
+    /// EPLEY, WITH ITS ONE-REP SPECIAL CASE. `OneRMCalculator.estimate1RM` is
+    /// `weight * (1 + reps/30)` EXCEPT at a single rep, where it returns the weight unchanged.
+    /// Inverting the general form for reps == 1 makes the weight about 3% light — which is exactly
+    /// the set the bench progress set uses, so it would have been wrong on the one row the
+    /// screenshot is of.
+    ///
+    /// ROUNDED TO 2.5, so the weight is a loadable plate total. That costs up to ~1.5lb of
+    /// agreement between the set's own computed e1RM and the stored one; the card reads the stored
+    /// value, and a screenshot showing 327.5lb on the bar would be worse than that drift.
+    private func write(exercise: Exercise, e1rm: Double, at date: Date, reps: Int) {
+        let raw = reps == 1 ? e1rm : e1rm / (1 + Double(reps) / 30.0)
+        let weight = (raw / 2.5).rounded() * 2.5
+
+        let set = LiftSet(exercise: exercise, reps: reps, weight: weight)
+        set.createdAt = date
+        set.createdTimezone = TimeZone.current.identifier
+        modelContext.insert(set)
+
+        let estimated = Estimated1RM(exercise: exercise, value: e1rm, setId: set.id)
+        estimated.createdAt = date
+        estimated.createdTimezone = TimeZone.current.identifier
+        modelContext.insert(estimated)
+
+        // THE DENORMALISED CACHE HAS TO MOVE WITH THE ROWS, and this was missing. Several surfaces
+        // read `currentE1RMLocalCache` rather than querying `Estimated1RM` — the Lift tab's
+        // fallback, `strengthMilestones(fromExercises:)`, the Progress Card — and it is only
+        // rebuilt from the rows at launch. Written rows without it meant the tab showed one number
+        // in one place and nothing in another until the app was relaunched, which would have read
+        // as the generator half-working. Every other generator in this file sets it; this one
+        // simply did not.
+        //
+        // RUNNING MAX, matching how `logSet` maintains it: these writes arrive oldest-first, so a
+        // plain assignment would also be correct, but the max is correct regardless of order.
+        exercise.currentE1RMLocalCache = max(exercise.currentE1RMLocalCache ?? 0, e1rm)
     }
 
     private func showCopiedToast(_ message: String) {

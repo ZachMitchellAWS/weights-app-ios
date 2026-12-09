@@ -85,6 +85,68 @@ struct CheckInView: View {
     // MARK: - State
 
     @State private var selectedLiftIndex: Int = 0
+
+    /// Due-to-Worked score per exercise, 0...1, for the Your Lifts tray's icon tints.
+    ///
+    /// CACHED, not computed in `body`. `heatByExercise` is an O(sets) scan and the tray re-renders
+    /// on every selection change, every set logged and every keystroke in the panel below it.
+    /// Derived in the same `.task(id:)` that already produces `strengthTierResult`, whose key —
+    /// group id, e1RM count, set count — is exactly what this depends on too.
+    @State private var liftHeat: [UUID: Double] = [:]
+
+    /// User-arranged order for the Your Lifts tray. Observed so a drop redraws the grid.
+    @ObservedObject private var liftOrder = YourLiftsOrder.shared
+
+    /// Cell currently under a drag, for the insertion feedback. Nil when nothing is being dragged
+    /// over the grid.
+    @State private var liftDropTarget: UUID?
+
+    /// Hides the tray's selected-cell treatment WITHOUT changing the selection.
+    ///
+    /// Tapping the already-selected cell sets this, which drops the border and the accent label
+    /// while the focused panel below carries on showing the same lift. It is a view-only state on
+    /// purpose: the alternative — an actual deselection — would leave the panel describing a lift
+    /// nothing in the tray claims, or force the panel to empty, and neither is what "just make the
+    /// border go away" means.
+    ///
+    /// Cleared whenever the selection genuinely moves, so a new pick always announces itself.
+    @State private var isLiftSelectionMuted = false
+
+    /// Whether the exercise card's figure is turning on its own.
+    ///
+    /// RESTARTS ON EVERY NEW EXERCISE, and stops only when the user takes hold of the figure — the
+    /// flip button, a drag, or a pinch. It was a one-shot that ended at the first selection, which
+    /// meant the rotation only ever showed the first lift you looked at; a new subject deserves the
+    /// same look around, and the figure is the one thing on the card that changes completely when
+    /// the selection does.
+    ///
+    /// It is NOT stopped by anything else: logging a set, editing the group, scrolling. Only a
+    /// deliberate turn means "I will do this myself".
+    @State private var isFigureIdle = true
+
+    /// Whether the Your Lifts icons are tinted by training recency instead of plain accent.
+    ///
+    /// OFF BY DEFAULT, which is the change: the heat ramp spends the icon's entire colour channel
+    /// on one reading, and a tray of greys and half-ambers is a worse answer to "which lift am I
+    /// picking" than five identical accent glyphs. It is a lens you turn on, not the resting state.
+    ///
+    /// `@AppStorage` rather than `@State` — a display preference that reset on every launch would
+    /// have to be re-enabled by anyone who wanted it, which is most of the reason they would stop.
+    @AppStorage("liftTrayShowsRecency") private var showsRecencyTint = false
+
+    /// Whether the Your Lifts tray has revealed its wrap block.
+    ///
+    /// COLLAPSED IS THE ORIGINAL SHAPE: the figure and a three-wide grid beside it, nothing below.
+    /// Expanding adds the six-wide rows under the figure for whatever did not fit. The chevron only
+    /// appears when there is something to reveal, which with nine side cells means more than eight
+    /// lifts.
+    @State private var isYourLiftsExpanded = false
+
+    /// Facing angle for the focused panel's figure, front (0) or back (180). Independent of the
+    /// Body tab's — the two figures are different instances answering different questions, and a
+    /// shared heading would make turning one silently turn the other.
+    @State private var focusedFigureAngle: Double = 0
+
     @State private var viewingDate = Calendar.current.startOfDay(for: Date())
     @State private var setsForExercise: [LiftSet] = []
     @State private var estimated1RMsForExercise: [Estimated1RM] = []
@@ -94,6 +156,9 @@ struct CheckInView: View {
     @State private var selectedAccessoryId: UUID? = nil
     @State private var isAccessoryMode = false
     @State private var showHub = false
+
+    /// Presents the Your Lifts membership editor — what the tray's plus now opens.
+    @State private var showYourLiftsEditor = false
     /// The standalone set-plan catalog, split out of the Hub. `showSetPlanCatalog` opens it;
     /// `sessionPlanItem` decides whether a selection lands on the session or the global
     /// default, so no second flag is needed to tell the two cases apart.
@@ -119,6 +184,12 @@ struct CheckInView: View {
     @State private var hubSection: HubSection = .exercises
     @State private var hubDeepLinkExerciseId: UUID? = nil
     @State private var hubSelectedExerciseId: UUID? = nil
+    /// FIXED TO YOUR LIFTS, and nothing in the live UI writes it any more.
+    ///
+    /// Still `@State` rather than a `let` because `$activeGroupId` is handed to `HubView`, and
+    /// because the dead `groupSelector` revival block reads and writes it. Both of its former
+    /// live writers are gone: the Hub's Groups tab is hidden, and `navigateToTierExercise` now
+    /// selects within this group instead of swapping to Strength Tier.
     @State private var activeGroupId: UUID = CheckInView.restoredActiveGroupId()
 
     // Weight/Reps picker state
@@ -279,7 +350,12 @@ struct CheckInView: View {
     /// three widgets higher — and made you scroll past the lift panel before it appeared,
     /// leaving the session invisible for most of a screen's worth of scrolling.
     @State private var sessionRailVisible: Bool = true
+    /// Retained for the commented-out popup above — see the feature-flag block in `body`.
     @State private var showE1RMPopup: Bool = false
+    /// The full-screen lift detail. Opened by the chart button and by tapping the figure.
+    @State private var showLiftDetail: Bool = false
+    /// The full-screen set-plan detail. Opened by the session navigator's expand control.
+    @State private var showSetPlanDetail: Bool = false
     @State private var showE1RMUpsell: Bool = false
     /// Raised by "Plan my whole session" on the Ready to Lift card for a free user.
     @State private var showSessionUpsell: Bool = false
@@ -289,6 +365,30 @@ struct CheckInView: View {
     @ObservedObject private var tutorialPresenter = TutorialPresenter.shared
     @AppStorage("hasSeenResourcesHint") private var hasSeenResourcesHint = false
     @State private var safeAreaTopInset: CGFloat = 59
+
+    /// Global y of the foot of the expanded "How this works" block, tracked while it is open.
+    ///
+    /// Compared against `scrollViewport.maxY`, NOT the window's. The first version measured the
+    /// window less its bottom safe-area inset, which on a tab-bar screen is the wrong line by
+    /// about 80pt: the tab bar sits over the scroll view, so content can be fully "inside the
+    /// window" and still be behind the bar. `scrollViewport` is the frame the rows actually have to
+    /// fit within, and it was already being tracked for the next-set nudge.
+    @State private var setsExplainerBottomY: CGFloat = 0
+
+    /// Safe-area inset at the foot of the scroll view — the tab bar plus the home indicator.
+    @State private var scrollBottomInset: CGFloat = 0
+
+    /// How far PAST the safe area the focused panel has to travel before the sticky banner takes
+    /// over, in points.
+    ///
+    /// ZERO WOULD BE THE LITERAL ANSWER — swap the banner in the instant the panel's top edge
+    /// crosses the inset — and it fires far too early, because the panel is 224pt tall and most of
+    /// it is still on screen at that moment. You get a banner naming the lift while the card
+    /// naming the lift is still right there under it.
+    ///
+    /// Half the card's height is the useful rule: the banner arrives once the panel is more gone
+    /// than present, which is also when it stops being readable.
+    private var focusedPanelBannerDelay: CGFloat { 112 }
 
     // MARK: - Computed
 
@@ -327,6 +427,108 @@ struct CheckInView: View {
         return group.exerciseIds.compactMap { id in
             exercises.first(where: { $0.id == id })
         }
+    }
+
+    /// The set-plan detail's two bodies: as they were when the session started, and as they will
+    /// be when it finishes.
+    ///
+    /// COMPUTED ON PRESENTATION, NOT HELD IN STATE. A few passes over the set history, and the
+    /// sheet is opened rarely, so paying for it on the tap beats keeping it current.
+    ///
+    /// SCOPED TO THE MAPPED SET, NOT `liftHeat`. The heat this screen already holds is deliberately
+    /// narrowed to the active group (see the note at its assignment), which is right for tinting
+    /// the tray and wrong for a whole body — anything outside the group would come back as never
+    /// trained. `BodyMapWidget` uses `mappedExerciseIds` for the same figure, and this matches it.
+    ///
+    /// BEFORE IS A REAL HISTORICAL READING, not today's figure with something subtracted. The set
+    /// list is filtered to what was logged before `startedAt` and `heatByExercise` is run over
+    /// that — so the recency decay is applied to the same dates it would have been applied to at
+    /// that moment, which subtracting a heat contribution afterwards could not reproduce.
+    ///
+    /// THE ONLY PLACE THAT READS A PAST BODY. The Body tab's figure is current by design and is
+    /// untouched; this is scoped to one sheet.
+    ///
+    /// AFTER IS WHAT HAPPENED PLUS WHAT IS PLANNED, so it stays correct when a session deviates:
+    /// everything actually logged is in the set list already, and only the sets still ahead are
+    /// projected. `heatByExercise` accumulates `effort.weight * recency` and clamps to 1, and a set
+    /// logged today has `recency = decay(daysAgo: 0) = 1` — so a remaining planned set contributes
+    /// exactly its planned effort's weight, and the right-hand figure is the number the Body tab
+    /// would show once the session is done.
+    ///
+    /// REMAINING MEANS BEYOND WHAT IS LOGGED, by count rather than by matching keys: the plan says
+    /// what is left, and a set logged at a different effort than planned has still been done.
+    /// `dropFirst` past the end yields empty, so an over-logged lift projects no further gain.
+    private var setPlanDetailWeights: (before: [String: Float], after: [String: Float]) {
+        let scope = MuscleActivation.mappedExerciseIds
+
+        // Nil `startedAt` should be impossible while the sheet is reachable — it is what
+        // `isActive` tests — but falling back to the whole history keeps the left figure a real
+        // body rather than an empty one if that ever changes.
+        let priorSets: [LiftSet]
+        if let startedAt = sessionStore.startedAt {
+            priorSets = allLiftSets.filter { $0.createdAt < startedAt }
+        } else {
+            priorSets = allLiftSets
+        }
+
+        let beforeHeat = LiftMomentum.heatByExercise(
+            sets: priorSets, estimated1RMs: allEstimated1RM, limitedTo: scope
+        )
+
+        var afterHeat = LiftMomentum.heatByExercise(
+            sets: allLiftSets, estimated1RMs: allEstimated1RM, limitedTo: scope
+        )
+        for item in sessionStore.items {
+            let remaining = item.sequence.dropFirst(item.loggedEfforts.count)
+            guard !remaining.isEmpty else { continue }
+            let gain = remaining.reduce(0.0) {
+                $0 + LiftMomentum.plannedEffort(forKey: $1).weight
+            }
+            afterHeat[item.exerciseId] = min(1, (afterHeat[item.exerciseId] ?? 0) + gain)
+        }
+
+        return (
+            MuscleActivation.regionWeights(heat: beforeHeat),
+            MuscleActivation.regionWeights(heat: afterHeat)
+        )
+    }
+
+    // MARK: - Lift detail inputs
+
+    /// This lift's current e1RM, or nil when it has never been logged.
+    ///
+    /// NIL, NOT ZERO. `latestE1RMs` has no entry for an unlogged lift, and the tray renders that
+    /// as 0 because it has a bar to draw. The detail view draws a NUMBER, and "0 lbs" there is a
+    /// measurement of no strength rather than the absence of a measurement.
+    private func liftDetailE1RM(for exercise: Exercise) -> Double? {
+        guard let value = latestE1RMs[exercise.id], value > 0 else { return nil }
+        return value
+    }
+
+    /// The tier for this lift, or nil if it is not one of the five.
+    ///
+    /// The nil is what makes the detail view adaptive — tier and milestones are absent for
+    /// anything else, rather than shown empty.
+    private func liftDetailTier(for exercise: Exercise) -> StrengthTier? {
+        guard fundamentals.contains(where: { $0.id == exercise.id }) else { return nil }
+        return strengthTierResult.exerciseTiers.first(where: { $0.exercise.id == exercise.id })?.tier
+    }
+
+    /// Whole days since the last set of the selected lift.
+    ///
+    /// Derived from `setsForExercise`, which is already loaded and already scoped to this lift,
+    /// rather than from `LiftMomentum.daysSinceLastTrained` — that scans every set in the account
+    /// to build a dictionary, and this needs one entry of it.
+    ///
+    /// Calendar days, not elapsed hours: a set logged last night was "yesterday", not "0 days".
+    private var liftDetailDaysSince: Int? {
+        guard let last = setsForExercise.first?.createdAt else { return nil }
+        let calendar = Calendar.current
+        return calendar.dateComponents(
+            [.day],
+            from: calendar.startOfDay(for: last),
+            to: calendar.startOfDay(for: Date())
+        ).day
     }
 
     private var selectedGroupExercise: Exercise? {
@@ -511,19 +713,76 @@ struct CheckInView: View {
             ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 16) {
-                    strengthHeader
+                    // EXPERIMENT — 2026-11-23. The strength-tier widget is hidden so the elements
+                    // below it can be judged with the room it was using, and the exercise rail is
+                    // replaced by `yourLiftsTray`. Both originals are UNTOUCHED and still compile:
+                    // `strengthHeader`, `groupSelector` and `groupSelectorContent` are all still
+                    // defined, just not rendered. Swift does not warn on an unreferenced private
+                    // computed property, which is what makes this the cheap way back.
+                    //
+                    // TO REVERT: uncomment `strengthHeader` below, move `.id("checkInTop")` and the
+                    // `sessionRailVisible` measurement off `yourLiftsTray` and back onto it, and
+                    // swap `yourLiftsTray` for `groupSelector`. Nothing else changed.
+                    //
+                    // strengthHeader
+                    //     .id("checkInTop")
+                    //     .background( ...the measurement now attached to yourLiftsTray... )
+
+                    // CARRIES THE ANCHOR AND THE MEASUREMENT, because it is now the first thing in
+                    // the scroll view. `scrollTo("checkInTop")` and the session rail's
+                    // show/hide both keyed off the tier widget; with that hidden they would have
+                    // been silently dead — a scroll that goes nowhere and a banner that never
+                    // appears, neither of which announces itself.
+
+                    // ABOVE THE TRAY, BUT NOT THE ANCHOR. `.id("checkInTop")` and the
+                    // `sessionRailVisible` measurement stay on `yourLiftsTray` below, which is
+                    // always present — this is conditional, and hosting them here would break
+                    // scroll-to-top and the sticky rail for anyone not in a session. Both fail
+                    // silently, which is exactly why they are not moving.
+                    //
+                    // KEYED OFF THE SELECTED EXERCISE, NOT THE SESSION ITEM, so it stays on screen
+                    // when you wander off plan — that greyed-out state is half of what it is for.
+                    // `sessionPlanItem` is nil in exactly that case, which is what `isOnPlan` reads.
+                    if sessionVisible, !sessionStore.items.isEmpty, let exercise = selectedExercise {
+                        let item = sessionStore.item(for: exercise.id)
+                        SessionNavigator(
+                            items: sessionStore.items,
+                            selectedExerciseId: exercise.id,
+                            icon: exercise.icon,
+                            name: exercise.name,
+                            sequence: item?.sequence ?? [],
+                            loggedEfforts: item?.loggedEfforts ?? [],
+                            isOnPlan: item != nil,
+                            completedCount: sessionStore.completedCount,
+                            totalCount: sessionStore.items.count,
+                            // PRESENT BUT INERT, on purpose. `ActiveSetPlanDetailView` is not
+                            // written yet; the control is here so its placement can be judged.
+                            // Replace the empty body and it works — nothing else needs touching.
+                            onExpand: { showSetPlanDetail = true }
+                        ) {
+                            // THE OLD RAIL'S BUTTON, RENDERED AGAIN. `railAction` and `railButton`
+                            // were built for `strengthHeader` and have been compiling-but-unseen
+                            // since it was hidden: Next when a finished lift leaves work elsewhere,
+                            // a quiet Next for looking ahead while on plan, Resume when you have
+                            // wandered off it, Finish when everything is done. That priority order
+                            // was reasoned out once already, so it is reused rather than restated.
+                            if let action = railAction {
+                                railButton(action)
+                            }
+                        }
+                        .transition(.opacity)
+                    }
+
+                    yourLiftsTray
                         .id("checkInTop")
-                        // Same measurement as the focused panel below, on the widget the
-                        // session banner actually replaces.
                         .background(
                             GeometryReader { geo in
                                 Color.clear
                                     .onChange(of: geo.frame(in: .global).maxY) { _, newMaxY in
-                                        // maxY, not minY: the rail has been scrolled away
-                                        // once its BOTTOM edge passes under the safe area,
-                                        // where the panel below is judged by its top. Using
-                                        // minY here would fire while the rail was still
-                                        // fully readable.
+                                        // maxY, not minY: this has been scrolled away once its
+                                        // BOTTOM edge passes under the safe area, where the panel
+                                        // below is judged by its top. minY would fire while it was
+                                        // still fully readable.
                                         let visible = newMaxY > safeAreaTopInset
                                         if visible != sessionRailVisible {
                                             withAnimation(.easeInOut(duration: 0.2)) {
@@ -533,13 +792,17 @@ struct CheckInView: View {
                                     }
                             }
                         )
-                    groupSelector
-                    focusedLiftPanel
+                    // EXPERIMENT — 2026-11-23, alongside the Your Lifts tray. `focusedLiftPanel`
+                    // is UNTOUCHED and still compiles; swap this line back for it to revert.
+                    focusedLiftPanelV2
                         .background(
                             GeometryReader { geo in
                                 Color.clear
                                     .onChange(of: geo.frame(in: .global).minY) { _, newMinY in
-                                        let visible = newMinY > safeAreaTopInset
+                                        // minY FALLS as the view scrolls up, so subtracting the
+                                        // delay from the threshold is what holds "visible" true
+                                        // for longer and delays the swap.
+                                        let visible = newMinY > safeAreaTopInset - focusedPanelBannerDelay
                                         if visible != focusedPanelVisible {
                                             withAnimation(.easeInOut(duration: 0.2)) {
                                                 focusedPanelVisible = visible
@@ -599,8 +862,16 @@ struct CheckInView: View {
             // NEXT-SET NUDGE: the viewport is the frame the row has to be visible WITHIN.
             .background(
                 GeometryReader { geo in
-                    Color.clear.preference(key: ScrollViewportKey.self,
-                                           value: geo.frame(in: .global))
+                    Color.clear
+                        .preference(key: ScrollViewportKey.self,
+                                    value: geo.frame(in: .global))
+                        // THE TAB BAR'S OWN INSET. `scrollViewport` is the scroll view's FRAME,
+                        // which in a `TabView` runs to the bottom of the screen — the bar is laid
+                        // over it and accounted for as a safe-area inset on the content, not by
+                        // shrinking the frame. So the frame's `maxY` is roughly 80pt below the last
+                        // row anyone can actually see, which is why scrolling to it left the target
+                        // behind the bar.
+                        .onAppear { scrollBottomInset = geo.safeAreaInsets.bottom }
                 }
             )
             }
@@ -742,124 +1013,139 @@ struct CheckInView: View {
             }
 
             // e1RM progression popup
-            if showE1RMPopup, let exercise = selectedExercise {
-                Color.black.opacity(0.55)
-                    .ignoresSafeArea()
-                    .onTapGesture {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                            showE1RMPopup = false
-                        }
-                    }
-                    .zIndex(22)
-
-                VStack(spacing: 0) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("e1RM Progression")
-                                .font(.interSemiBold(size: 13))
-                                .foregroundStyle(.white.opacity(0.85))
-                            Text("\(exercise.name) · Last 3 months")
-                                .font(.inter(size: 11))
-                                .foregroundStyle(.white.opacity(0.45))
-                        }
-                        Spacer()
-                        Button {
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                                showE1RMPopup = false
-                            }
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.5))
-                                .frame(width: 28, height: 28)
-                                .background(Color.white.opacity(0.1), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 16)
-                    .padding(.bottom, 12)
-
-                    Rectangle()
-                        .fill(Color.white.opacity(0.06))
-                        .frame(height: 1)
-                        .padding(.horizontal, 16)
-
-                    OneRMProgressionChart(
-                        dataPoints: TrendsCalculator.oneRMProgression(
-                            from: estimated1RMsForExercise,
-                            exerciseName: exercise.name
-                        )
-                    )
-                    .padding(.horizontal, 16)
-                    .padding(.top, 14)
-                    .padding(.bottom, 14)
-
-                    Rectangle()
-                        .fill(Color.white.opacity(0.06))
-                        .frame(height: 1)
-                        .padding(.horizontal, 16)
-
-                    if isPremium {
-                        Button {
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                                showE1RMPopup = false
-                            }
-                            selectedTab = .analytics
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text("View Full Analytics")
-                                    .font(.interSemiBold(size: 13))
-                                Image(systemName: "arrow.right")
-                                    .font(.system(size: 11, weight: .semibold))
-                            }
-                            .foregroundStyle(Color.appAccent)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                        }
-                        .buttonStyle(.plain)
-                    } else {
-                        Button {
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                                showE1RMPopup = false
-                            }
-                            AmplitudeService.shared.track(.lockedWidgetTapped(feature: "e1rm_estimate"))
-                            showE1RMUpsell = true
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "lock.fill")
-                                    .font(.system(size: 11, weight: .semibold))
-                                Text("Unlock Full Analytics")
-                                    .font(.interSemiBold(size: 13))
-                            }
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 10)
-                            .background(Color.appAccent)
-                            .clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                    }
-                }
-                .background(
-                    LinearGradient(
-                        colors: [Color(white: 0.13), Color(white: 0.10)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16)
-                        .stroke(Color.white.opacity(0.08), lineWidth: 1)
-                )
-                .shadow(color: .black.opacity(0.5), radius: 20, y: 8)
-                .padding(.horizontal, 20)
-                .transition(.opacity.combined(with: .scale(scale: 0.95)))
-                .zIndex(23)
-            }
+            // FEATURE FLAG: the e1RM progression popup, disabled 2026-12-07.
+            //
+            // It showed this lift's current e1RM and its 3-month chart in a small modal. Both
+            // now live in `LiftDetailView`, alongside the tier, the milestone ladder and the
+            // muscles the lift works — which is what the chart button opens instead.
+            //
+            // `OneRMProgressionChart` and `TrendsCalculator.oneRMProgression` are unchanged and
+            // still used there, so the chart itself did not move, only its frame.
+            //
+            // TO REVIVE: uncomment, and point the chart button back at `showE1RMPopup`.
+            //
+            // if showE1RMPopup, let exercise = selectedExercise {
+            // Color.black.opacity(0.55)
+            // .ignoresSafeArea()
+            // .onTapGesture {
+            // withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+            // showE1RMPopup = false
+            // }
+            // }
+            // .zIndex(22)
+            //
+            // VStack(spacing: 0) {
+            // HStack {
+            // VStack(alignment: .leading, spacing: 2) {
+            // Text("e1RM Progression")
+            // .font(.interSemiBold(size: 13))
+            // .foregroundStyle(.white.opacity(0.85))
+            // Text("\(exercise.name) · Last 3 months")
+            // .font(.inter(size: 11))
+            // .foregroundStyle(.white.opacity(0.45))
+            // }
+            // Spacer()
+            // Button {
+            // withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+            // showE1RMPopup = false
+            // }
+            // } label: {
+            // Image(systemName: "xmark")
+            // .font(.system(size: 13, weight: .semibold))
+            // .foregroundStyle(.white.opacity(0.5))
+            // .frame(width: 28, height: 28)
+            // .background(Color.white.opacity(0.1), in: Circle())
+            // }
+            // .buttonStyle(.plain)
+            // }
+            // .padding(.horizontal, 16)
+            // .padding(.top, 16)
+            // .padding(.bottom, 12)
+            //
+            // Rectangle()
+            // .fill(Color.white.opacity(0.06))
+            // .frame(height: 1)
+            // .padding(.horizontal, 16)
+            //
+            // OneRMProgressionChart(
+            // dataPoints: TrendsCalculator.oneRMProgression(
+            // from: estimated1RMsForExercise,
+            // exerciseName: exercise.name
+            // )
+            // )
+            // .padding(.horizontal, 16)
+            // .padding(.top, 14)
+            // .padding(.bottom, 14)
+            //
+            // Rectangle()
+            // .fill(Color.white.opacity(0.06))
+            // .frame(height: 1)
+            // .padding(.horizontal, 16)
+            //
+            // // DISABLED WHILE ANALYTICS IS OUT OF THE TAB BAR — 2026-11-20. Setting
+            // // `selectedTab` to a tag no tab carries does nothing, so this would have been a
+            // // button that closes the popup and goes nowhere. TO RESTORE: change the `false`
+            // // back to `isPremium` when the Analytics entry in `ContentView` is uncommented.
+            // if false && isPremium {
+            // Button {
+            // withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+            // showE1RMPopup = false
+            // }
+            // selectedTab = .analytics
+            // } label: {
+            // HStack(spacing: 6) {
+            // Text("View Full Analytics")
+            // .font(.interSemiBold(size: 13))
+            // Image(systemName: "arrow.right")
+            // .font(.system(size: 11, weight: .semibold))
+            // }
+            // .foregroundStyle(Color.appAccent)
+            // .frame(maxWidth: .infinity)
+            // .padding(.vertical, 12)
+            // }
+            // .buttonStyle(.plain)
+            // } else {
+            // Button {
+            // withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+            // showE1RMPopup = false
+            // }
+            // AmplitudeService.shared.track(.lockedWidgetTapped(feature: "e1rm_estimate"))
+            // showE1RMUpsell = true
+            // } label: {
+            // HStack(spacing: 6) {
+            // Image(systemName: "lock.fill")
+            // .font(.system(size: 11, weight: .semibold))
+            // Text("Unlock Full Analytics")
+            // .font(.interSemiBold(size: 13))
+            // }
+            // .foregroundStyle(.black)
+            // .padding(.horizontal, 20)
+            // .padding(.vertical, 10)
+            // .background(Color.appAccent)
+            // .clipShape(Capsule())
+            // }
+            // .buttonStyle(.plain)
+            // .frame(maxWidth: .infinity)
+            // .padding(.vertical, 10)
+            // }
+            // }
+            // .background(
+            // LinearGradient(
+            // colors: [Color(white: 0.13), Color(white: 0.10)],
+            // startPoint: .top,
+            // endPoint: .bottom
+            // )
+            // .clipShape(RoundedRectangle(cornerRadius: 16))
+            // )
+            // .overlay(
+            // RoundedRectangle(cornerRadius: 16)
+            // .stroke(Color.white.opacity(0.08), lineWidth: 1)
+            // )
+            // .shadow(color: .black.opacity(0.5), radius: 20, y: 8)
+            // .padding(.horizontal, 20)
+            // .transition(.opacity.combined(with: .scale(scale: 0.95)))
+            // .zIndex(23)
+            // }
             // Sync in progress overlay
             if showSyncOverlay {
                 syncInProgressOverlay
@@ -1097,6 +1383,16 @@ struct CheckInView: View {
                 biologicalSex: biologicalSex
             )
 
+            // SCOPED TO THE ACTIVE GROUP, not to the five fundamentals. `heatByExercise` defaults
+            // to the fundamentals, which would leave every accessory in the tray permanently at
+            // the Due end of the scale however hard it had been worked — the exact failure the
+            // `limitedTo:` parameter exists for.
+            liftHeat = LiftMomentum.heatByExercise(
+                sets: allLiftSets,
+                estimated1RMs: allEstimated1RM,
+                limitedTo: Set(activeGroupExercises.map(\.id))
+            )
+
             var e1rms: [UUID: Double] = [:]
             var trainedDates: [UUID: Date] = [:]
             // Scan the active group's exercises (for the carousel) PLUS every
@@ -1267,6 +1563,21 @@ struct CheckInView: View {
             loadDataForSelectedLift()
             persistActiveExercise(selectedGroupExercise?.id)
         }
+        // THE MUTE DIES WHEN THE SELECTION MOVES, which is what its own doc comment has always
+        // claimed and what nothing actually did.
+        //
+        // `isLiftSelectionMuted` hides the tray's selected-cell treatment without changing the
+        // selection — tapping the already-selected cell toggles it. It was only ever cleared by the
+        // tray's own handler, so any PROGRAMMATIC move left it set: start a session, take the
+        // "continue with Bench" prompt, and the panel and the Next button followed the session
+        // correctly while the tray showed nothing selected. `@State` resets on relaunch, which is
+        // why it appeared to fix itself and why it was hard to reproduce.
+        //
+        // Safe against the toggle it must not undo: tapping the active cell returns early without
+        // moving the index, so this does not fire for the one gesture that sets the flag.
+        .onChange(of: selectedLiftIndex) { _, _ in
+            isLiftSelectionMuted = false
+        }
         .onChange(of: activeGroupId) { _, newValue in
             selectedLiftIndex = 0
             isAccessoryMode = false
@@ -1279,6 +1590,37 @@ struct CheckInView: View {
 
     private var checkInSheets: some View {
         checkInLifecycle
+        .fullScreenCover(isPresented: $showSetPlanDetail) {
+            ActiveSetPlanDetailView(
+                items: sessionStore.items,
+                beforeWeights: setPlanDetailWeights.before,
+                afterWeights: setPlanDetailWeights.after
+            )
+        }
+        .fullScreenCover(isPresented: $showLiftDetail) {
+            if let exercise = selectedGroupExercise {
+                // THE READINGS ARE HANDED OVER; ONLY THE CHART FETCHES. This screen already
+                // holds the heat map, the tier result and this lift's sets, so every number the
+                // two surfaces share is computed once, here. The exception is the progression
+                // series: the detail view's 1M/3M/1Y picker can look back a year, which this
+                // screen's 3-month window cannot answer, and its fetch is scoped to one exercise.
+                LiftDetailView(
+                    exerciseId: exercise.id,
+                    exerciseName: exercise.name,
+                    exerciseIcon: exercise.icon,
+                    e1rm: liftDetailE1RM(for: exercise),
+                    tier: liftDetailTier(for: exercise),
+                    heat: liftHeat[exercise.id] ?? 0,
+                    daysSinceTrained: liftDetailDaysSince,
+                    // The DEFAULTED bodyweight, deliberately — `strengthTierResult` uses the same
+                    // 200lb fallback, and passing the raw optional here would have the detail view
+                    // say "set your bodyweight" while the tray beside it shows a tier.
+                    bodyweight: bodyweight,
+                    biologicalSex: sex,
+                    weightUnit: userProperties.preferredWeightUnit
+                )
+            }
+        }
         .sheet(isPresented: $showSetPlanCatalog) {
             // `sessionPlanItem` is non-nil only for a lift the live session covers, so the
             // same sheet edits the session there and the global default everywhere else.
@@ -1324,6 +1666,42 @@ struct CheckInView: View {
             .presentationContentInteraction(.scrolls)
             .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $showYourLiftsEditor) {
+            // The SAME form the Hub's Groups tab used to present, handed the Your Lifts group —
+            // so the locked fundamentals, the save-time floor restore and the ordering all come
+            // from one implementation rather than a second one written for this entry point.
+            if let group = allGroups.first(where: { $0.groupId == ExerciseGroup.yourLiftsId && !$0.deleted }) {
+                // THE NEW PICKER. `GroupFormSheet` is retained and still compiles; it is simply
+                // no longer reached from here, so restoring it is swapping this call back.
+                //
+                // THIS IS THE REAL ENTRY POINT, and the comment that used to sit above said the
+                // tray's plus opened the Hub. It does not — it opens this sheet directly, and the
+                // Hub is reached from the group menu's "Open Catalog". Trusting that note cost a
+                // round trip: the Hub's case was swapped first and the plus button kept showing
+                // the old form.
+                //
+                // WRITES ON EVERY TAP, not on save. `GroupFormSheet` collected a set and called
+                // `onSave` once when dismissed; the picker commits each change immediately, which
+                // is why `updateYourLifts` is called from the binding rather than from a callback.
+                ExercisePickerView(
+                    exercises: exercises,   // the @Query already excludes deleted
+                    selectedIds: Binding(
+                        get: { Set(group.exerciseIds) },
+                        set: { newValue in
+                            // ORDER PRESERVED. `exerciseIds` is an array and the tray's long-press
+                            // reorder owns it — rebuilding from an unordered Set would reshuffle a
+                            // list arranged by hand. Removals filter in place, additions append.
+                            var ids = group.exerciseIds.filter { newValue.contains($0) }
+                            for id in newValue where !ids.contains(id) { ids.append(id) }
+                            updateYourLifts(exerciseIds: ids)
+                        }
+                    ),
+                    lockedIds: Set(TrendsCalculator.fundamentalExercises.map(\.id))
+                )
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
+        }
         .sheet(isPresented: $showWeightPicker) {
             weightPickerSheet
                 .presentationDetents([.height(480)])
@@ -1343,12 +1721,10 @@ struct CheckInView: View {
         }
         .fullScreenCover(isPresented: $showSessionUpsell) {
             // Opens on Smart Sessions, which is what the button just offered.
-            UpsellView(initialPage: SubscriptionConfig.upsellPage(for: SubscriptionConfig.smartSessionsTitle),
-                       source: SubscriptionConfig.UpsellSource.readyToLift) { _ in showSessionUpsell = false }
+            PremiumPaywall(source: .readyToLift) { _ in showSessionUpsell = false }
         }
         .fullScreenCover(isPresented: $showE1RMUpsell) {
-            UpsellView(initialPage: SubscriptionConfig.upsellPage(for: SubscriptionConfig.analyticsTitle),
-                       source: SubscriptionConfig.UpsellSource.lockedE1RM) { _ in showE1RMUpsell = false }
+            PremiumPaywall(source: .lockedE1RM) { _ in showE1RMUpsell = false }
         }
         .overlay {
             if showSetsInfoSheet {
@@ -2189,51 +2565,834 @@ struct CheckInView: View {
 
     // MARK: - Phase 1: Group Selector
 
+    // MARK: - Your Lifts tray (experimental, 2026-11-23)
+
+    /// The lift picker, as a tray instead of a horizontal rail.
+    ///
+    /// WHY IT REPLACED THE RAIL. The rail boxed every exercise in its own bordered card, carried a
+    /// tier progress bar inside each one, and scrolled sideways — three things that made sense when
+    /// the set was fixed at five fundamentals and the card was how selection was shown. None of
+    /// them survives a variable-length basket: a sideways scroll hides most of your lifts behind a
+    /// gesture, and ten bordered cards in a row is ten rectangles competing with the one that is
+    /// selected.
+    ///
+    /// Here the lifts are unbounded icons on a shared surface, five per row, all visible at once.
+    /// Only the SELECTED cell gets a shape, which is the one place a shape carries information.
+    ///
+    /// DRIVEN BY THE ACTIVE `ExerciseGroup`, not by a list of its own. The group already is "your
+    /// lifts" — a named, ordered, synced set of exercise ids — so the tray needs no new storage and
+    /// the picker that chooses between groups keeps working. That is also why the group dropdown
+    /// survives in a quieter form rather than being removed.
+    private var yourLiftsTray: some View {
+        VStack(spacing: 0) {
+            yourLiftsTrayContent
+            yourLiftsExpandRow
+        }
+        .background(Color(white: 0.12), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+        )
+        // Keeps the footer's hairline inside the card's rounded corners.
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+
+    /// FIVE ACROSS, THE FULL WIDTH, NO FIGURE.
+    ///
+    /// The figure lived here through several versions and took two of five columns with it, which
+    /// forced the grid to three columns, the three-wide grid to a wrap block for the overflow, and
+    /// the wrap block to its own column arithmetic — plus a pair of reading pickers that only
+    /// existed to control the figure. All of that was machinery serving the figure's presence in a
+    /// widget whose job is picking a lift. It has moved to the exercise card below, where one lift
+    /// is already the subject.
+    ///
+    /// What is left is the thing it always wanted to be: five columns, the tier lifts filling row
+    /// one exactly, accessories from row two, the add button bottom-right, and a scroll with a
+    /// chevron when there is more than two rows of it.
+    private var yourLiftsTrayContent: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            // `.center`, not `.firstTextBaseline`. The control grows by two words when it is
+            // switched on, and a baseline-aligned capsule against 20pt Bebas sits low; centred, the
+            // two stay level in both states.
+            HStack(alignment: .center, spacing: 8) {
+                Text("YOUR LIFTS")
+                    .font(.bebasNeue(size: 20))
+                    .tracking(1.2)
+                    .foregroundStyle(.white.opacity(0.9))
+                    .lineLimit(1)
+                    // Expanded, the control wants about 170pt of a 287pt row on the narrowest
+                    // phone. The title yields rather than the key wrapping.
+                    .minimumScaleFactor(0.8)
+
+                Spacer(minLength: 4)
+
+                yourLiftsRecencyToggle
+            }
+
+            yourLiftsGrid
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 14)
+        // The footer supplies its own room when it is there.
+        .padding(.bottom, yourLiftsCanExpand ? 8 : 14)
+    }
+
+    @ViewBuilder
+    private var yourLiftsGrid: some View {
+        if yourLiftsCanExpand && !isYourLiftsExpanded {
+            // Collapsed with more than fits: scroll, and pin the add button to the bottom-right so
+            // it stays reachable without scrolling to the end.
+            ScrollView(.vertical) {
+                yourLiftsRows(
+                    yourLiftsCells,
+                    rows: yourLiftsRowsNeeded,
+                    addButtonCell: nil
+                )
+                // A row of clearance so the LAST row can come to rest clear of the pinned button
+                // rather than permanently underneath it.
+                .padding(.bottom, yourLiftsCellHeight + yourLiftsRowSpacing)
+            }
+            .frame(height: yourLiftsCollapsedHeight)
+            .scrollIndicators(.hidden)
+            .overlay(alignment: .bottomTrailing) {
+                // Flexible spacers claim every column but the last, so the button inherits exactly
+                // one column's width without measuring the container.
+                HStack(spacing: 6) {
+                    ForEach(Array(0..<(yourLiftsColumns - 1)), id: \.self) { _ in
+                        Color.clear.frame(maxWidth: .infinity).frame(height: 0)
+                    }
+                    addLiftCell
+                        // Opaque in the card's own colour: invisible against it, solid against a
+                        // cell sliding underneath.
+                        .background(Color(white: 0.12))
+                }
+            }
+        } else {
+            yourLiftsRows(
+                yourLiftsCells,
+                rows: yourLiftsRowsNeeded,
+                addButtonCell: yourLiftsRowsNeeded * yourLiftsColumns - 1
+            )
+        }
+    }
+
+    // MARK: Your Lifts — geometry
+
+    /// FIVE, which is what makes row one the strength-tier lifts exactly. Nothing else divides the
+    /// five fundamentals into a whole row, and a tier block that ends mid-row needs padding cells
+    /// to square it off — which is the complication this column count removes rather than solves.
+    private var yourLiftsColumns: Int { 5 }
+
+    /// Rows shown before expanding: the tier row and one row of accessories.
+    private var yourLiftsVisibleRows: Int { 2 }
+
+    /// The lifts as cells. No padding is needed at five columns, since the tier block fills its row
+    /// exactly — the whole reason for choosing five.
+    private var yourLiftsCells: [Exercise?] {
+        yourLiftsOrdered.map { $0 }
+    }
+
+    /// Rows needed for every lift plus the add button's cell.
+    private var yourLiftsRowsNeeded: Int {
+        max(
+            yourLiftsVisibleRows,
+            Int(ceil(Double(yourLiftsCells.count + 1) / Double(yourLiftsColumns)))
+        )
+    }
+
+    /// Whether anything is out of view at rest — i.e. whether the scroll and the chevron are
+    /// needed. With five columns and two visible rows that is more than four accessories.
+    private var yourLiftsCanExpand: Bool {
+        yourLiftsRowsNeeded > yourLiftsVisibleRows
+    }
+
+    /// Rows the strength-tier lifts occupy, or nil when there is no honest tier section.
+    ///
+    /// NIL RATHER THAN A NUMBER, AND THIS IS THE POINT. The captions and rule claim the rows above
+    /// the line are the strength-tier lifts, and the user can drag any lift anywhere — so the claim
+    /// is checked, not assumed. Returns nil unless the leading cells are exactly the fundamentals
+    /// present, which means dragging an accessory into row one quietly drops both captions rather
+    /// than mislabelling the row.
+    /// How many rows at the head of the tray are strength-tier lifts, or nil if the caption and
+    /// that row should not appear at all.
+    ///
+    /// GATED ON WHICH GROUP IS ACTIVE, not only on what is in it. The content test below is still
+    /// necessary but is not sufficient: a custom group whose first entries happen to be
+    /// fundamentals would otherwise be captioned "STRENGTH TIER LIFTS", which the app cannot
+    /// stand behind — nothing guarantees a custom group holds all five, keeps them at the head,
+    /// or keeps them at all.
+    ///
+    /// Your Lifts can make that guarantee because the floor is enforced in three places
+    /// (`GroupFormView`'s locked rows, its save path, and `SeedService.restoreFloor`). The
+    /// Strength Tier preset is five fundamentals by definition. No other group qualifies, so for
+    /// any other group the caption and the row go away entirely rather than showing an empty or
+    /// partial version.
+    private var yourLiftsTierRows: Int? {
+        let guaranteesTierLifts = activeGroupId == ExerciseGroup.yourLiftsId
+            || activeGroupId == ExerciseGroup.tierExercisesId
+        guard guaranteesTierLifts else { return nil }
+
+        let lifts = yourLiftsOrdered
+        let fundamentalIds = Set(fundamentals.map(\.id))
+        let tierCount = lifts.filter { fundamentalIds.contains($0.id) }.count
+
+        guard tierCount > 0 else { return nil }
+        guard lifts.prefix(tierCount).allSatisfy({ fundamentalIds.contains($0.id) }) else { return nil }
+
+        return Int(ceil(Double(tierCount) / Double(yourLiftsColumns)))
+    }
+
+    /// Height of the collapsed scrolling window.
+    ///
+    /// EVERY PIECE INSIDE THE SCROLL VIEW HAS TO BE PAID FOR HERE. The window is a fixed height, so
+    /// anything added to the content without being added to this number pushes the last row half
+    /// out of view — which reads as a clipping bug rather than as a window.
+    private var yourLiftsCollapsedHeight: CGFloat {
+        var height = yourLiftsCellHeight * CGFloat(yourLiftsVisibleRows)
+            + yourLiftsRowSpacing * CGFloat(yourLiftsVisibleRows - 1)
+
+        guard let tierRows = yourLiftsTierRows else { return height }
+
+        // The tier caption, above the first row.
+        height += yourLiftsCaptionHeight + yourLiftsRowSpacing
+
+        // The rule, when it falls between two visible rows. Nothing else sits between them now
+        // that the second caption is gone — which is the height the widget gets back.
+        if tierRows < yourLiftsVisibleRows {
+            height += yourLiftsRowSpacing + 1
+        }
+        return height
+    }
+
+    // MARK: Your Lifts — rows
+
+    private func yourLiftsRows(
+        _ cells: [Exercise?],
+        rows: Int,
+        addButtonCell: Int?
+    ) -> some View {
+        let columns = yourLiftsColumns
+        let tierRows = yourLiftsTierRows
+
+        return VStack(spacing: yourLiftsRowSpacing) {
+            if tierRows != nil {
+                // THE COUNT RIDES ON THE CAPTION rather than taking a row of its own. This line's
+                // whole job is describing those five lifts, and it is already the right width.
+                //
+                // Only while incomplete: at five of five the suffix is a fact about a finished
+                // thing, which is the definition of noise.
+                yourLiftsCaption(
+                    "STRENGTH TIER LIFTS",
+                    detail: tierBaselineCount < 5 ? "\(tierBaselineCount) OF 5" : nil
+                )
+            }
+
+            ForEach(Array(0..<max(rows, 1)), id: \.self) { row in
+                HStack(spacing: 6) {
+                    ForEach(Array(0..<columns), id: \.self) { column in
+                        let index = row * columns + column
+                        if let addButtonCell, index == addButtonCell {
+                            addLiftCell
+                        } else if index < cells.count, let exercise = cells[index] {
+                            liftCell(exercise)
+                        } else {
+                            Color.clear
+                                .frame(maxWidth: .infinity)
+                                .frame(height: yourLiftsCellHeight)
+                        }
+                    }
+                }
+
+                // Closes the tier section, and that is all it needs to do.
+                //
+                // NO SECOND CAPTION, tried twice now and out again. The argument for it is real —
+                // a labelled block above an unlabelled one reads as the labelled thing plus some
+                // leftovers — but it loses to the geometry: a caption plus its row gap is 22pt of
+                // a fixed-height window, and because the stack spaces every child equally the gap
+                // lands above AND below the words, so the one line arrives with 20pt of air around
+                // it. That reads as a seam in the grid rather than a heading over it.
+                //
+                // The rule under a block labelled STRENGTH TIER LIFTS already says everything
+                // below it is not one.
+                if let tierRows, row == tierRows - 1, row < rows - 1 {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.07))
+                        .frame(height: 1)
+                }
+            }
+        }
+    }
+
+    private func yourLiftsCaption(_ text: String, detail: String? = nil) -> some View {
+        HStack(spacing: 5) {
+            Text(text)
+                .font(.system(size: 9, weight: .bold))
+                .tracking(0.9)
+                .foregroundStyle(.white.opacity(0.32))
+
+            if let detail {
+                // Accent, where the caption itself is grey — it is a live number rather than a
+                // label, and the two should not read as one phrase.
+                Text("\u{00B7}")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.22))
+                Text(detail)
+                    .font(.system(size: 9, weight: .bold))
+                    .tracking(0.9)
+                    .foregroundStyle(Color.appAccent.opacity(0.75))
+            }
+
+            Spacer(minLength: 0)
+        }
+        .frame(height: yourLiftsCaptionHeight)
+    }
+
+    /// 84, up from 72.
+    ///
+    /// THE OLD HEIGHT HAD NO TOP MARGIN TO GIVE. A 40pt icon over a 24pt name with 3pt between
+    /// them is 67 of content, so in a 72pt cell the `VStack` centred it with two and a half points
+    /// above — the icon was effectively touching the cell's top edge, and the completion ring had
+    /// nowhere to sit that was not on top of it.
+    ///
+    /// The extra twelve points go mostly upward: see the asymmetric padding in `liftCellBody`.
+    private var yourLiftsCellHeight: CGFloat { 84 }
+    private var yourLiftsIconSize: CGFloat { 40 }
+    private var yourLiftsCaptionHeight: CGFloat { 12 }
+
+    /// How many of the five strength-tier lifts have a baseline yet.
+    ///
+    /// `exerciseTiers` holds exactly the five fundamentals, so this needs no filtering by kind —
+    /// and an entry with a nil `e1rm` is precisely "no set has ever been logged for this lift".
+    private var tierBaselineCount: Int {
+        strengthTierResult.exerciseTiers.filter { $0.e1rm != nil }.count
+    }
+
+    /// What a strength-tier cell's completion marker should show, or nil for no marker at all.
+    private enum TierMarker { case done, pending }
+
+    /// BOTH STATES WHILE THE TIER IS LOCKED, then neither.
+    ///
+    /// The first version marked only the lifts still missing, on the reasoning that ticking the
+    /// finished ones would decorate the steady state. That reasoning does not apply here, because
+    /// there is no steady state: every marker disappears the moment the fifth baseline lands. Until
+    /// then the row is a checklist being filled in, and a checklist that erases each item as you
+    /// complete it tells you nothing about how far you have come — the filled box IS the progress.
+    ///
+    /// NIL FOR ACCESSORIES, for free: `exerciseTiers` contains nothing but the fundamentals, so a
+    /// lookup that finds nothing is an accessory.
+    ///
+    /// Gated on the same count as the caption's suffix, so the markers and "3 OF 5" can never
+    /// disagree about whether the set is complete.
+    private func tierMarker(for exercise: Exercise) -> TierMarker? {
+        guard tierBaselineCount < 5,
+              let entry = strengthTierResult.exerciseTiers.first(where: { $0.exercise.id == exercise.id })
+        else { return nil }
+        return entry.e1rm != nil ? .done : .pending
+    }
+
+    /// Progress through this lift's CURRENT tier, with the colour to draw it in — or nil when there
+    /// is no bar to show.
+    ///
+    /// THE MARKER AND THE BAR ARE MUTUALLY EXCLUSIVE, deliberately, and both hang off the same
+    /// count. Before the tier unlocks there is no tier to be partway through, so the cell shows a
+    /// checklist; after, the checklist has nothing left to say and the bar takes the slot. Exactly
+    /// one element there at any time, never two and never none.
+    ///
+    /// Nil at Legend too: `tierProgress` returns nil where there is no next tier to climb toward,
+    /// and a full bar would read as "almost there" rather than "finished".
+    private func tierBarState(for exercise: Exercise) -> (progress: Double, color: Color)? {
+        guard tierBaselineCount == 5,
+              let entry = strengthTierResult.exerciseTiers.first(where: { $0.exercise.id == exercise.id }),
+              let fundamental = fundamentals.first(where: { $0.id == exercise.id }),
+              let progress = tierProgress(for: fundamental)
+        else { return nil }
+        return (progress, entry.tier.color)
+    }
+    private var yourLiftsRowSpacing: CGFloat { 10 }
+
+    /// THE SWITCH AND THE KEY ARE ONE CONTROL, which is what let the separate legend at the foot of
+    /// the card go away entirely.
+    ///
+    /// Off, it is the swatch strip alone: six stops of the same ramp the icons use, flat grey,
+    /// reading as a button that previews what pressing it does. On, the same strip goes live and
+    /// the two words unfold around it — so the thing you pressed becomes the key explaining what it
+    /// did, in the place you pressed it.
+    ///
+    /// THE SWATCHES NEVER MOVE between states. Only the labels appear, which is what makes it read
+    /// as the control expanding rather than as one element being swapped for another. The strip is
+    /// the part the eye recognises; changing its size or its count would break the link.
+    ///
+    /// Swatches are SAMPLED FROM `LiftMomentum.tint` rather than written out, so the key cannot
+    /// drift from the icons it describes. Same construction as the Analytics tab's Training Status
+    /// widget and the Body tab's — three surfaces, one ramp, one definition.
+    private var yourLiftsRecencyToggle: some View {
+        Button {
+            hapticFeedback.impactOccurred()
+            withAnimation(.easeOut(duration: 0.22)) { showsRecencyTint.toggle() }
+        } label: {
+            HStack(spacing: 4) {
+                if showsRecencyTint {
+                    Text("Due")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.white.opacity(0.45))
+                        .lineLimit(1)
+                        .transition(.opacity)
+                }
+
+                ForEach([0.0, 0.2, 0.4, 0.6, 0.8, 1.0], id: \.self) { step in
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(showsRecencyTint ? LiftMomentum.tint(step) : Color.white.opacity(0.20))
+                        .frame(width: 10, height: 10)
+                }
+
+                if showsRecencyTint {
+                    Text("Worked")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.white.opacity(0.45))
+                        .lineLimit(1)
+                        .transition(.opacity)
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            // UNFILLED WHEN ON. The fill existed to make a strip of flat grey swatches read as a
+            // button; switched on, the swatches ARE the key, and a white wash behind them lifts
+            // every step of the ramp toward the same pale value — the thing the key exists to
+            // distinguish. Off it keeps the fill, because grey blocks with no ground behind them
+            // are not obviously pressable.
+            .background(Capsule().fill(showsRecencyTint ? Color.clear : Color.white.opacity(0.04)))
+            // The border carries "active" instead, which costs the swatches nothing.
+            .overlay(
+                Capsule().strokeBorder(
+                    // Follows its own key. The control used to ring itself in the accent while
+                    // the swatches inside it ran to red, so the button disagreed with the scale
+                    // it was showing.
+                    showsRecencyTint
+                        ? MuscleMapReading.training.tint.opacity(0.45)
+                        : .white.opacity(0.14),
+                    lineWidth: 1
+                )
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Colour lifts by how recently they were trained")
+        .accessibilityValue(showsRecencyTint ? "on" : "off")
+    }
+
+    /// The expand control: a thin full-width row at the foot of the card.
+    ///
+    /// THE WHOLE ROW IS THE BUTTON, which is why it needs no capsule. A bare chevron was illegible
+    /// as a control because it had no edges; a capsule gave it edges but made it a third pill
+    /// competing with other controls. A full-width row is unmistakably pressable for the same
+    /// reason a table row is, and the hairline above it says "footer" rather than "another element
+    /// in the stack".
+    ///
+    /// Sits OUTSIDE the content's padding so its hairline runs edge to edge and the whole card
+    /// width is tappable.
+    @ViewBuilder
+    private var yourLiftsExpandRow: some View {
+        if yourLiftsCanExpand {
+            Button {
+                hapticFeedback.impactOccurred()
+                withAnimation(.easeInOut(duration: 0.26)) {
+                    isYourLiftsExpanded.toggle()
+                }
+            } label: {
+                // NO HAIRLINE. It was there to say "footer" rather than "another element in the
+                // stack" — but the chevron is the last thing on the card and the card's own edge
+                // already ends it, so the line was dividing the content from nothing.
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.45))
+                    // Rotated rather than swapped for `chevron.up`, so the glyph turns instead of
+                    // cutting.
+                    .rotationEffect(.degrees(isYourLiftsExpanded ? 180 : 0))
+                    .frame(maxWidth: .infinity)
+                    // 20 for the glyph, then 6 of card beneath it — enough that the chevron is not
+                    // centred in the last thing on the card, not enough to read as a gap. Both are
+                    // inside the hit area, so the target is still the full 26pt row.
+                    .frame(height: 20)
+                    .padding(.bottom, 6)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isYourLiftsExpanded ? "Collapse your lifts" : "Show all your lifts")
+        }
+    }
+
+    /// The tray's order: whatever the user last dragged it into, defaulting to the five
+    /// fundamentals first and the rest alphabetically. See `YourLiftsOrder`.
+    ///
+    /// STILL A DISPLAY ORDER ONLY. `selectedLiftIndex` indexes `activeGroupExercises`, which this
+    /// never touches, so every tap maps back through the exercise's id rather than its position
+    /// here. Reordering without that mapping would select the wrong lift — which is also the
+    /// reason the arrangement is not written into the group itself.
+    private var yourLiftsOrdered: [Exercise] {
+        let members = activeGroupExercises
+        return liftOrder
+            .resolvedIds(
+                groupId: activeGroupId,
+                members: members,
+                fundamentalIds: fundamentals.map(\.id)
+            )
+            .compactMap { id in members.first(where: { $0.id == id }) }
+    }
+
+    /// Icon and name, no card and no progress bar.
+    ///
+    /// THE TIER PROGRESS BAR IS GONE from here on purpose. It only ever applied to five of the
+    /// lifts, so in a variable basket it drew a bar under some cells and blank space under others,
+    /// and it restated what the strength-tier widget above said at full size. The focused panel
+    /// below still carries tier progress for whichever lift is selected.
+    /// THE TIER LIFTS GET NO DRAG MODIFIERS AT ALL, rather than modifiers that refuse. They are
+    /// row one by definition — the caption and the rule above them say so — so a gesture that could
+    /// reorder them, or slide an accessory in among them, would turn that label into a lie.
+    ///
+    /// Applied conditionally rather than with an empty payload, because `.draggable` lifts the cell
+    /// the moment the long press completes: an empty payload would still pick the cell up and then
+    /// drop it nowhere, and a cell that visibly lifts and then refuses to land is worse than one
+    /// that never lifts.
+    ///
+    /// `YourLiftsOrder.move` enforces the same rule from the other side, so neither layer depends
+    /// on the other being correct.
+    @ViewBuilder
+    private func liftCell(_ exercise: Exercise) -> some View {
+        let isFundamental = Set(fundamentals.map(\.id)).contains(exercise.id)
+
+        if isFundamental {
+            liftCellBody(exercise)
+        } else {
+            liftCellBody(exercise)
+                // LONG PRESS REORDERS, which cost the long-press shortcut into the Hub that the old
+                // rail had. One gesture, one meaning: `.draggable` already begins on a long press,
+                // so keeping both would have made the same press mean two things depending on
+                // whether the finger moved.
+                .draggable(exercise.id.uuidString) {
+                    // Icon only as the lift preview. The default preview is a snapshot of the whole
+                    // cell, including the selection border and its transparent background, which
+                    // renders as a grey slab under the finger.
+                    Image(exercise.icon)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 44, height: 44)
+                        .foregroundStyle(Color.appAccent)
+                }
+                .dropDestination(for: String.self) { items, _ in
+                    guard let dragged = items.first.flatMap(UUID.init(uuidString:)) else { return false }
+                    hapticFeedback.impactOccurred()
+                    withAnimation(.easeInOut(duration: 0.22)) {
+                        liftOrder.move(
+                            dragged,
+                            before: exercise.id,
+                            within: yourLiftsOrdered.map(\.id),
+                            groupId: activeGroupId,
+                            lockedPrefix: yourLiftsLockedPrefix
+                        )
+                    }
+                    return true
+                } isTargeted: { targeted in
+                    liftDropTarget = targeted ? exercise.id : nil
+                }
+        }
+    }
+
+    private func liftCellBody(_ exercise: Exercise) -> some View {
+        // Compared by ID against the live selection rather than by position, because this view's
+        // order is not the selection's order. See `yourLiftsOrdered`.
+        //
+        // TWO SEPARATE QUESTIONS. `isActive` is "is this the lift the panel below is showing";
+        // `isSelected` is "should this cell look like it". They come apart when the user taps the
+        // active cell to mute the treatment, and keeping them apart is what lets the tap be purely
+        // cosmetic.
+        let isActive = !isAccessoryMode
+            && activeGroupExercises.indices.contains(selectedLiftIndex)
+            && activeGroupExercises[selectedLiftIndex].id == exercise.id
+        let isSelected = isActive && !isLiftSelectionMuted
+        let bar = tierBarState(for: exercise)
+
+        // SPACING 0 WITH NO BAR, 1 WITH ONE. The locked state closes the gap under the icon so the
+        // glyph can sit lower and clear the marker in the corner; the unlocked state has no marker
+        // to clear, so the icon starts high and the room goes to the bar at the foot instead.
+        return VStack(spacing: bar == nil ? 0 : 1) {
+            // TINTED BY TRAINING RECENCY, not by selection — `LiftMomentum.tint`, the same
+            // function and the same ramp as the Analytics tab's Training Status widget and the
+            // Body tab's figure. Cold grey through to accent amber, for every lift.
+            //
+            // THE FIVE FUNDAMENTALS BRIEFLY RAN TO THEIR OWN TIER COLOUR instead, via
+            // `LiftMomentum.tint(_:toward:)`. Reverted: it split one scale into five, and the
+            // legend underneath could then only describe four of the nine lifts. The tier lifts
+            // are called out by the section header and rule above them instead, which says the
+            // same thing without spending the colour channel on it.
+            //
+            // Which means SELECTION CANNOT ALSO BE THE ICON'S COLOUR. It used to be, and the two
+            // signals collide: full amber is both "selected" and "worked hard this week", so a
+            // selected cold lift and an unselected fresh one would have looked identical. The
+            // border on the cell and the label beneath it carry selection instead, and the icon is
+            // free to carry the data.
+            // ACCENT UNLESS THE LENS IS ON. The heat ramp runs from `Color(white: 0.22)` — barely
+            // above the card's own 0.12 — so an untrained lift was a glyph you could hardly find,
+            // in a grid whose job is letting you find one. Recency is real information but it is
+            // not what this control is for, so it waits to be asked for.
+            Image(exercise.icon)
+                .resizable()
+                .scaledToFit()
+                .frame(width: yourLiftsIconSize, height: yourLiftsIconSize)
+                .foregroundStyle(
+                    showsRecencyTint
+                        ? LiftMomentum.tint(liftHeat[exercise.id] ?? 0)
+                        : Color.appAccent
+                )
+
+            // Two lines allowed and a fixed height, so "Overhead Press" and "EZ-Bar Curls" wrap
+            // instead of shrinking, and a wrapped name does not make its row taller than the rest.
+            //
+            // 10pt in a 24pt frame, up from 9 in 21 — the taller cell can carry it now that the
+            // figure is not sharing the card.
+            Text(shortDisplayName(for: exercise.name))
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(isSelected ? Color.appAccent.opacity(0.9) : .white.opacity(0.45))
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .minimumScaleFactor(0.75)
+                .frame(height: 24)
+
+            // THE TIER BAR, UNDER THE NAME. It sat between the glyph and the name first, which put
+            // a measurement between a lift and its own label — the two things that identify the
+            // cell got separated by a third thing about it. Underneath, the cell reads top to
+            // bottom as what it is, what it is called, how far along it is.
+            //
+            // Inset from the cell's edges so it belongs to this lift rather than reading as a
+            // divider between cells.
+            if let bar {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(Color.white.opacity(0.1))
+                            .frame(height: 4)
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(bar.color)
+                            .frame(width: geo.size.width * bar.progress, height: 4)
+                    }
+                }
+                .frame(height: 4)
+                // UP AGAINST THE NAME, AWAY FROM THE EDGE. The bar belongs to the lift it is
+                // under, so it should sit nearer its label than the cell's boundary — at an even
+                // 3 and 4 it read as floating between the two, and closer to the selection border
+                // than to the thing it measures.
+                //
+                // The stack's own 1pt gap is the whole distance to the name now; the 8 below comes
+                // out of the bottom padding on the cell.
+                .padding(.horizontal, 10)
+            }
+        }
+        // TOP PADDING DEPENDS ON WHAT IS IN THE SLOT, and the pair is chosen so the NAME lands in
+        // the same place either way — the one thing that must not jump when the tier unlocks.
+        //
+        //   checklist  13 above, no gap under the icon. The icon sits low enough to clear the
+        //              marker in the corner, which was overlapping it on Squats and Bench Press,
+        //              and the gap it gives up is what moves it down.
+        //   bar          7 above. No marker to clear, so the glyph starts high and the foot of the
+        //              cell carries the measurement.
+        //
+        // 13 + 40 + 0 + 24 + 4 = 81, and 4 + 40 + 1 + 24 + 1 + 4 + 10 = 84 — both within the 84pt
+        // cell, the second exactly. 7 would have made it 87: three points over, which an unclipped
+        // fixed frame renders by squeezing the name's own 24pt box rather than by complaining.
+        //
+        // The name sits about 8pt higher once the bar appears, which happens exactly once, at the
+        // moment the tier unlocks.
+        .padding(.top, bar == nil ? 13 : 4)
+        // 10 UNDER THE BAR, 4 under a bare name. The bar needs the clearance from the selection
+        // border; the name never did, since the row gap below already separates it from the next
+        // row of cells.
+        .padding(.bottom, bar == nil ? 4 : 10)
+        .frame(maxWidth: .infinity)
+        .frame(height: yourLiftsCellHeight)
+        // A CHECKLIST THAT FILLS, then clears itself.
+        //
+        // `checkmark.circle.fill` / `circle` rather than a shape of my own: that pair is already
+        // this app's word for "logged / not yet", used by the old exercise rail and still by the
+        // focused card's own none-state. Accent for done and faint white for pending follows the
+        // same precedent — the completed ones are an achievement, the empty ones are slots.
+        //
+        // Both vanish together once the fifth baseline lands, and both return if a set is later
+        // deleted, because `tierMarker` derives from the count rather than from a flag.
+        .overlay(alignment: .topTrailing) {
+            if let marker = tierMarker(for: exercise) {
+                Image(systemName: marker == .done ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(marker == .done ? Color.appAccent : .white.opacity(0.28))
+                    // Sits in the margin the taller cell created, above the icon rather than over
+                    // its shoulder.
+                    .padding(.top, 3)
+                    .padding(.trailing, 5)
+            }
+        }
+        // BORDER, NOT FILL. The fill was washing out the one thing the icon is now for: a Due
+        // lift's glyph is `Color(white: 0.22)`, barely above the tray's own 0.12, and laying an
+        // accent-tinted panel behind it erased it completely — so the cells that most needed
+        // attention were the ones that disappeared when selected. A stroke sits beside the icon
+        // instead of behind it and costs it nothing.
+        //
+        // The drop target borrows the same outline, dashed, so "where this will land" and "what is
+        // selected" are the same shape saying two things rather than two competing treatments.
+        .overlay {
+            let isDropTarget = liftDropTarget == exercise.id
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(
+                    isDropTarget ? Color.appAccent.opacity(0.9)
+                        : (isSelected ? Color.appAccent.opacity(0.75) : .clear),
+                    style: StrokeStyle(
+                        lineWidth: isDropTarget ? 1.5 : 1.25,
+                        dash: isDropTarget ? [4, 3] : []
+                    )
+                )
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            hapticFeedback.impactOccurred()
+            guard let originalIndex = activeGroupExercises.firstIndex(where: { $0.id == exercise.id })
+            else { return }
+
+            // Tapping the active cell only toggles the treatment. Nothing below it moves, and no
+            // reload fires — the lift did not change.
+            if isActive {
+                withAnimation(.easeInOut(duration: 0.18)) { isLiftSelectionMuted.toggle() }
+                return
+            }
+
+            let wasAccessoryMode = isAccessoryMode
+            withAnimation(.easeInOut(duration: 0.2)) {
+                selectedLiftIndex = originalIndex
+                isAccessoryMode = false
+                selectedAccessoryId = nil
+                isLiftSelectionMuted = false
+            }
+            // Coming out of accessory mode without changing the index fires no `onChange`, so the
+            // reload has to be made by hand. Same reason as the rail it replaced.
+            if wasAccessoryMode {
+                loadDataForSelectedLift()
+            }
+        }
+    }
+
+    /// How many leading cells are fixed — the strength-tier lifts, which own row one.
+    ///
+    /// Counted from the ORDER rather than assumed to be five, so a group missing a fundamental, or
+    /// one whose leading run has been broken, locks exactly what is actually there.
+    private var yourLiftsLockedPrefix: Int {
+        let fundamentalIds = Set(fundamentals.map(\.id))
+        return yourLiftsOrdered.prefix { fundamentalIds.contains($0.id) }.count
+    }
+
+    /// Dashed outline, matching the app's existing add affordance rather than inventing one — it is
+    /// the only cell in the grid that is an invitation rather than a thing, and the dash is what
+    /// says so without a label in a 62pt box.
+    private var addLiftCell: some View {
+        Button {
+            hapticFeedback.impactOccurred()
+            // STRAIGHT INTO YOUR LIFTS' OWN MEMBERSHIP LIST, not the exercise catalogue.
+            //
+            // The catalogue answers "show me this exercise", which is a different question: it
+            // selects a lift to look at and leaves the tray exactly as it was. This button sits
+            // inside the tray, so what it means is "put something in here" — and the group form
+            // is the only screen that actually does that, with the five fundamentals already
+            // locked and the floor re-asserted when it saves.
+            //
+            // It was the catalogue because the group editor used to live one segment away in the
+            // Hub. That segment is hidden now, which would have left adding a lift to Your Lifts
+            // with no route at all.
+            showYourLiftsEditor = true
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Color.appAccent.opacity(0.7))
+                .frame(maxWidth: .infinity)
+                .frame(height: yourLiftsCellHeight)
+                .background(
+                    RoundedRectangle(cornerRadius: 10)
+                        .strokeBorder(
+                            Color.appAccent.opacity(0.22),
+                            style: StrokeStyle(lineWidth: 1, dash: [5, 4])
+                        )
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Add a lift")
+        // ALSO THE "MOVE TO THE END" TARGET. Insert-before has no way to express "last", since
+        // there is no cell after the final lift to drop in front of — and this button is already
+        // pinned to the bottom-right corner, which is exactly where someone drags to mean "put it
+        // at the end".
+        .dropDestination(for: String.self) { items, _ in
+            guard let dragged = items.first.flatMap(UUID.init(uuidString:)) else { return false }
+            hapticFeedback.impactOccurred()
+            withAnimation(.easeInOut(duration: 0.22)) {
+                liftOrder.move(
+                    dragged,
+                    before: nil,
+                    within: yourLiftsOrdered.map(\.id),
+                    groupId: activeGroupId,
+                    lockedPrefix: yourLiftsLockedPrefix
+                )
+            }
+            return true
+        }
+    }
+
+    /// The group picker's menu items, shared by the original `groupSelector` and by
+    /// `yourLiftsTray`'s quiet version of the same control — so switching between them cannot
+    /// leave one picker offering a different set of groups than the other.
+    @ViewBuilder
+    private var groupMenuContent: some View {
+        Button {
+            hubSection = .groups
+            showHub = true
+        } label: {
+            Label("Open Catalog", systemImage: "list.bullet")
+        }
+
+        Divider()
+
+        Section("Presets") {
+            ForEach(allGroups.filter { !$0.isCustom }.sorted(by: { $0.sortOrder < $1.sortOrder }), id: \.groupId) { group in
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    activeGroupId = group.groupId
+                } label: {
+                    if group.groupId == activeGroupId {
+                        Label(group.name, systemImage: "checkmark")
+                    } else {
+                        Text(group.name)
+                    }
+                }
+            }
+        }
+
+        let customGroups = allGroups.filter { $0.isCustom }.sorted(by: { $0.sortOrder < $1.sortOrder })
+        if !customGroups.isEmpty {
+            Section("Custom") {
+                ForEach(customGroups, id: \.groupId) { group in
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        activeGroupId = group.groupId
+                    } label: {
+                        if group.groupId == activeGroupId {
+                            Label(group.name, systemImage: "checkmark")
+                        } else {
+                            Text(group.name)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private var groupSelector: some View {
         VStack(spacing: 8) {
             HStack {
                 Menu {
-                    Button {
-                        hubSection = .groups
-                        showHub = true
-                    } label: {
-                        Label("Open Catalog", systemImage: "list.bullet")
-                    }
-
-                    Divider()
-
-                    Section("Presets") {
-                        ForEach(allGroups.filter { !$0.isCustom }.sorted(by: { $0.sortOrder < $1.sortOrder }), id: \.groupId) { group in
-                            Button {
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                activeGroupId = group.groupId
-                            } label: {
-                                if group.groupId == activeGroupId {
-                                    Label(group.name, systemImage: "checkmark")
-                                } else {
-                                    Text(group.name)
-                                }
-                            }
-                        }
-                    }
-
-                    let customGroups = allGroups.filter { $0.isCustom }.sorted(by: { $0.sortOrder < $1.sortOrder })
-                    if !customGroups.isEmpty {
-                        Section("Custom") {
-                            ForEach(customGroups, id: \.groupId) { group in
-                                Button {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    activeGroupId = group.groupId
-                                } label: {
-                                    if group.groupId == activeGroupId {
-                                        Label(group.name, systemImage: "checkmark")
-                                    } else {
-                                        Text(group.name)
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    groupMenuContent
                 } label: {
                     HStack(spacing: 4) {
                         Text("\((activeGroup?.name ?? "STRENGTH TIER").uppercased()) EXERCISES")
@@ -2467,19 +3626,28 @@ struct CheckInView: View {
                     }
                 }
 
-                if e1rm > 0 {
-                    Button {
-                        hapticFeedback.impactOccurred()
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                            showE1RMPopup = true
-                        }
-                    } label: {
-                        Image(systemName: "chart.line.uptrend.xyaxis")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.35))
+                // ALWAYS PRESENT, and no longer a chart icon.
+                //
+                // THE GATE IS GONE. It only appeared once the lift had an e1RM, which hid it from
+                // exactly the reader who has not worked out what the card is yet — and the detail
+                // view has an empty state written for precisely that case. A control that comes and
+                // goes also teaches nobody where it lives.
+                //
+                // NOT A CHART GLYPH EITHER: the screen it opens is the whole widget expanded, of
+                // which the chart is one panel. Mirrored on the x-axis so the diagonal runs from the
+                // card's own corner outward.
+                Button {
+                    hapticFeedback.impactOccurred()
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                        showLiftDetail = true
                     }
-                    .buttonStyle(.plain)
+                } label: {
+                    Image(systemName: "rectangle.expand.diagonal")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.35))
+                        .scaleEffect(x: -1, y: 1)
                 }
+                .buttonStyle(.plain)
             }
 
             // Hero e1RM
@@ -2574,6 +3742,578 @@ struct CheckInView: View {
             RoundedRectangle(cornerRadius: 14)
                 .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
         )
+    }
+
+    // MARK: - Focused Lift Panel v2 (experimental, 2026-11-23)
+
+    /// The focused lift, with the muscle map alongside its numbers.
+    ///
+    /// A CLONE, NOT AN EDIT. `focusedLiftPanel` above is untouched and still compiles; this is
+    /// selected by one line in the body. Same data, every value of it.
+    ///
+    /// LAYOUT: figure on the left, four stacked blocks on the right, ordered by how often you look
+    /// at them —
+    ///
+    ///   1  which lift            name, and the graph button in the corner
+    ///   2  what it is worth      e1RM, its 7-day delta, and the tier badge
+    ///   3  how far to the next   full e1RM, the tier bar, the distance
+    ///   4  how recently worked   the Due-to-Worked spectrum with this lift's position on it
+    ///
+    /// Blocks 2 and 3 are deliberately close together: the bar is a statement ABOUT the number, and
+    /// a gap between them made it read as a separate fact. Block 4 is held off by a larger gap for
+    /// the opposite reason — it is a different question entirely, on a different scale.
+    private var focusedLiftPanelV2: some View {
+        let groupExercise = selectedGroupExercise
+        let fundamentalIds = Set(fundamentals.map(\.id))
+        let isFundamental = groupExercise != nil && fundamentalIds.contains(groupExercise!.id)
+        let fundamentalExercise = isFundamental ? fundamentals.first(where: { $0.id == groupExercise!.id }) : nil
+
+        let rawE1rm: Double = isAccessoryMode ? current1RM : (latestE1RMs[groupExercise?.id ?? UUID()] ?? 0)
+        let e1rm: Double = pendingCalibrationSet != nil ? 0.0 : rawE1rm
+        let tier = isAccessoryMode
+            ? StrengthTier.novice
+            : (isFundamental ? (strengthTierResult.exerciseTiers.first(where: { $0.exercise.id == groupExercise!.id })?.tier ?? .novice) : nil)
+        let exerciseName = isAccessoryMode ? (selectedExercise?.name ?? "") : (groupExercise?.name ?? "")
+        let exerciseIcon = isAccessoryMode ? (selectedExercise?.icon ?? "") : (groupExercise?.icon ?? "")
+        let exerciseId = isAccessoryMode ? selectedExercise?.id : groupExercise?.id
+
+        let nextMin: Double? = (isAccessoryMode || !isFundamental) ? nil : StrengthTierData.nextTierMinimum(
+            name: fundamentalExercise!.name,
+            currentTier: tier!,
+            bodyweight: bodyweight,
+            sex: sex
+        )
+        let currentMin: Double = (isAccessoryMode || !isFundamental) ? 0 : StrengthTierData.currentTierMinimum(
+            name: fundamentalExercise!.name,
+            tier: tier!,
+            bodyweight: bodyweight,
+            sex: sex
+        )
+        let isNoneState = strengthTierResult.overallTier == .none && !isAccessoryMode && isFundamental
+        let unit = userProperties.preferredWeightUnit
+
+        // FIGURE ON THE LEFT. It is on this card at all because it spent several versions in the
+        // Your Lifts tray, where it cost that widget two of five columns and dragged a wrap block
+        // and a pair of reading pickers along with it. Here it needs none of that: the card is
+        // about one lift already, so the figure has exactly one thing to show and no control to
+        // choose between readings.
+        return HStack(alignment: .top, spacing: 12) {
+            focusedFigure(exerciseId: exerciseId)
+
+            VStack(alignment: .leading, spacing: 0) {
+                // 1 — identity. The graph button is the card's only action, so it takes the corner.
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    // 26, up from 20. It is the card's only glyph for the lift itself — the figure
+                    // beside it is anatomy, not identity — so it can carry more weight than the
+                    // 20pt it had while the tier word was also on this row.
+                    Image(exerciseIcon)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 26, height: 26)
+                        .foregroundStyle(
+                            isAccessoryMode || isNoneState
+                                ? Color.appAccent
+                                : (e1rm > 0 ? (tier?.color ?? .white) : Color.appAccent)
+                        )
+                        // Bottom edge 4pt below the name's baseline, so a square glyph sits
+                        // optically level with Bebas's cap height rather than on its baseline.
+                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 4 }
+
+                    Text(exerciseName)
+                        .font(.bebasNeue(size: 20))
+                        .tracking(1.2)
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+
+                    Spacer(minLength: 4)
+
+                    // Same control as the accessory card above — see the note there.
+                    Button {
+                        hapticFeedback.impactOccurred()
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                            showLiftDetail = true
+                        }
+                    } label: {
+                        Image(systemName: "rectangle.expand.diagonal")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.35))
+                            .scaleEffect(x: -1, y: 1)
+                            .frame(width: 22, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // EVERY GAP ON THIS CARD IS FIXED, AND THE SLACK IS PARKED AT THE BOTTOM.
+                //
+                // They were all `Spacer(minLength:)`, which on a fixed-height card are floors
+                // rather than gaps — the leftover height gets split between them, so a "4" renders
+                // as whatever the arithmetic leaves over. Moving the slack to a single Spacer above
+                // the tier bar fixed the gap BELOW it but not the one above, which still absorbed
+                // everything. The only arrangement where each number means what it says is fixed
+                // gaps throughout with one Spacer at the very end.
+                Spacer().frame(height: 6)
+
+                // 2 — the number, its unit stack, and the tier.
+                //
+                // THE TIER MOVED OFF THE NAME ROW. With the figure taking 110pt, the right column
+                // is about 210 — and a name, a tier word and a button together wanted more than
+                // that on a small screen. Beside the e1RM it also sits next to the number it is a
+                // grade of, which is where it belonged anyway.
+                HStack(alignment: .center, spacing: 6) {
+                    Text(e1rm > 0 ? "\(Int(unit.fromLbs(e1rm)))" : "–\u{200A}–")
+                        .font(.system(size: 42, weight: .bold, design: .rounded))
+                        .foregroundStyle(e1rm > 0 ? .white : .white.opacity(0.3))
+
+                    // CENTRED, not baseline-aligned. Aligned by baseline the second line falls
+                    // below the digits and drags the row's height with it; centred, both lines sit
+                    // inside the number's own height.
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(unit.label)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.5))
+                        Text("e1RM")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(StrengthTier.elite.color)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    // NO CHECKLIST CIRCLE ANY MORE. It was a hollow ring meaning "this lift has
+                    // no data", which the callout below now says in words — and a ring beside a
+                    // dash beside an empty bar was three placeholders for one absence. The tier
+                    // word simply waits until there is a tier to name.
+                    if !isAccessoryMode, !isNoneState, let tier, e1rm > 0 {
+                        Text(tier.title.uppercased())
+                            .font(.system(size: 11, weight: .bold))
+                            .tracking(0.7)
+                            .foregroundStyle(tier.color)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                }
+
+                // Tight to the number it modifies.
+                HStack(spacing: 4) {
+                    if let eid = exerciseId, let gain = e1rmGain30Day(for: eid) {
+                        Text("+\(gain, specifier: "%.2f")")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.green)
+                        // "7 days", not "7D". The abbreviation was there for a column that no
+                        // longer exists — this row has the whole card's width to itself.
+                        Text("over 7 days")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.white.opacity(0.35))
+                    }
+                }
+                .frame(height: 12)
+
+                // 8, and now actually 8 — this was the gap absorbing all the leftover height.
+                Spacer().frame(height: 8)
+
+                // 3 — tier progress, or the invitation that replaces it.
+                //
+                // AN EMPTY BAR IS NOT A ZERO, it is a missing measurement, and drawing it as a
+                // flat grey track under a dashed e1RM told the user nothing except that something
+                // was absent. For a strength-tier lift the absence has a specific cause and a
+                // one-step fix, so the space says that instead. The Due-to-Worked spectrum goes
+                // with it: a recency scale for a lift never performed has nothing to point at.
+                if !isAccessoryMode, isFundamental, e1rm <= 0 {
+                    tierUnlockCallout(exerciseName: exerciseName)
+                } else if !isAccessoryMode, let nextMinVal = nextMin {
+                    let range = nextMinVal - currentMin
+                    let progress = range > 0 ? min(max((e1rm - currentMin) / range, 0), 1) : 1
+                    let distance = max(0, nextMinVal - e1rm)
+
+                    // NOTHING ABOVE THE BAR. Both numbers sit underneath it now, which is what
+                    // lets the whole block ride higher: a label above a bar pushes the bar down by
+                    // its own height plus a gap, for a reading that belongs with its partner
+                    // anyway.
+                    //
+                    // WHERE YOU ARE ON THE LEFT, WHAT IS LEFT ON THE RIGHT — matching the bar's
+                    // own direction. The fill grows from the left, so the precise value it has
+                    // reached belongs under its leading edge and the distance still to cover
+                    // belongs under the end it is heading for.
+                    VStack(alignment: .leading, spacing: 3) {
+                        // THE CURRENT TIER'S COLOUR, not accent.
+                        //
+                        // Amber said only "this is a progress bar". The tier colour makes the fill
+                        // itself the answer to "what am I", which pairs with the label underneath:
+                        // the bar is where you stand, in the colour of the grade you hold, and the
+                        // distance beside it is already drawn in the colour of the grade you are
+                        // climbing toward. Two colours, two states, one reading.
+                        //
+                        // It also puts the Lift tab in step with the tray above, where each tier
+                        // cell's own bar is already drawn in that lift's tier colour.
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(Color.white.opacity(0.1))
+                                    .frame(height: 7)
+                                if e1rm > 0, progress > 0 {
+                                    Capsule()
+                                        .fill(tier?.color ?? Color.appAccent)
+                                        .frame(width: geo.size.width * progress, height: 7)
+                                }
+                            }
+                        }
+                        .frame(height: 7)
+
+                        HStack(spacing: 6) {
+                            if e1rm > 0 {
+                                Text(String(format: "%.2f %@", unit.fromLbs(e1rm), unit.label))
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.5))
+                                    .lineLimit(1)
+                            }
+
+                            Spacer(minLength: 0)
+
+                            if e1rm > 0, !isNoneState, let nextTier = tier?.next {
+                                HStack(spacing: 0) {
+                                    Text("\(unit.formatWeight2dp(distance)) \(unit.label) to ")
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundStyle(.white.opacity(0.45))
+                                    Text(nextTier.title)
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundStyle(nextTier.color)
+                                }
+                                .lineLimit(1)
+                            }
+                        }
+                        .frame(height: 12)
+                    }
+                } else if !isAccessoryMode, tier == .legend {
+                    HStack(spacing: 4) {
+                        Image(systemName: "crown.fill")
+                            .font(.system(size: 11))
+                        Text("Nothing left to chase")
+                            .font(.system(size: 11, weight: .medium))
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(tier?.color ?? .white)
+                }
+
+                if !(isFundamental && e1rm <= 0) {
+                    // 4 — where this lift sits on the Due-to-Worked scale.
+                    //
+                    // 12 on top of the caret's own 5pt clearance, so about 17pt between the bars.
+                    // They are two different questions on two different scales, and at anything
+                    // tighter they read as one control with a marker in the middle.
+                    focusedRecencySpectrum(exerciseId: exerciseId)
+                        .padding(.top, 12)
+                }
+
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        // A NEW SUBJECT GETS A NEW SPIN. Keyed on the exercise rather than on the tap, so every
+        // route to a different lift behaves the same — the tray, the session rail, a notification.
+        .onChange(of: selectedGroupExercise?.id) { _, _ in isFigureIdle = true }
+        .onChange(of: selectedExercise?.id) { _, _ in isFigureIdle = true }
+        .padding(14)
+        // NO FIXED CARD HEIGHT ANY MORE. It had one so the figure — a `UIViewRepresentable` with
+        // no intrinsic size — had something to fill, but that made the card's height a number to
+        // guess at: too large and a void opened below the spectrum, too small and the content
+        // spilled past the border.
+        //
+        // The figure carries an explicit height instead (see `focusedFigure`), so the card is as
+        // tall as the taller of the two columns and there is no slack to place. Which also means
+        // the bottom gap is just the padding, whatever the content above it does.
+        .background(Color(white: 0.12), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    /// What stands in for the tier bar before a strength-tier lift has ever been logged.
+    ///
+    /// SAYS WHAT IT IS AND WHAT TO DO, in that order. The lift being one of the five is the reason
+    /// it has a tier bar at all, so the badge comes first; the instruction is one line because
+    /// there is exactly one step.
+    ///
+    /// Accent-bordered rather than dashed. A dashed edge means "empty slot, put something here",
+    /// which is the add button's language across this tab — this is not a slot, it is a lift that
+    /// exists and is waiting on data.
+    private func tierUnlockCallout(exerciseName: String) -> some View {
+        HStack(spacing: 10) {
+            Image("LiftTheBullIcon")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 24, height: 24)
+                .foregroundStyle(Color.appAccent)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("STRENGTH TIER LIFT")
+                    .font(.system(size: 9, weight: .bold))
+                    .tracking(0.9)
+                    .foregroundStyle(Color.appAccent.opacity(0.9))
+
+                // "SET YOUR BASELINE", not "unlock your tier". The overall tier is the lowest of
+                // the five, so one lift's first set does not unlock anything by itself — promising
+                // that would be wrong for four lifts out of five.
+                //
+                // It also matches the vocabulary the rest of the flow already uses: the sets widget
+                // shows a BASELINE SET row, `isAwaitingBaseline` gates the guide, and logging it
+                // fires `Baseline Set Logged`. One word for one concept.
+                // "GET", not "set" — "Log one set to set" put the same word two ways in six
+                // words, which is the kind of thing that reads fine and sounds clumsy.
+                Text("Log one set to get your baseline")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.65))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color.appAccent.opacity(0.07))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(Color.appAccent.opacity(0.28), lineWidth: 1)
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Strength tier lift. Log one set of \(exerciseName) to get your baseline.")
+    }
+
+    /// The figure: the muscles the selected exercise works.
+    ///
+    /// `locksSelection: false` and a constant `nil` selection — a diagram of one lift, not a
+    /// browser. Tapping a muscle here would have nothing to filter and nothing to say.
+    ///
+    /// Degree only, via `coverageWeights` for a single exercise, so it answers "what does this lift
+    /// involve" with no heat and no recency in it. The Body tab produces a focused lift the same
+    /// way, so the same lift cannot look different in the two places.
+    ///
+    /// EVERY BUILT-IN IS MAPPED — all 137, across muscle-map v3's 37 regions
+    /// (`Resources/muscle_involvement.json`). This used to say seven, which was true when the
+    /// mapping was hand-written for the fundamentals and has not been since the full set landed.
+    @ViewBuilder
+    private func focusedFigure(exerciseId: UUID?) -> some View {
+        let weights = exerciseId.map { MuscleActivation.coverageWeights(exerciseIds: [$0]) } ?? [:]
+
+        // TWO CORNERS, VIA OVERLAYS rather than a `ZStack` — a stack can only hold one alignment,
+        // and these two want opposite ones. Both sit on the bottom edge, where the silhouette is
+        // narrowest and a control is least likely to cover anatomy.
+        MuscleMapPanel(
+            reading: .coverage,
+                weights: weights,
+                selectedRegion: .constant(nil),
+                // Matches the card so the figure sits IN it rather than in a window cut through it.
+                background: Color(white: 0.12),
+                restingAngle: focusedFigureAngle,
+                locksSelection: false,
+            autoRotate: isFigureIdle,
+            // A hand on the figure ends the spin for this lift. Without telling the caller, the
+            // next unrelated redraw would start it again underneath the drag.
+            onUserTurn: { isFigureIdle = false },
+            // THE FIGURE IS A DOORWAY. Tapping it opens the full detail for this lift — the same
+            // place the chart button goes. Rotation is unaffected: the package runs pan and tap as
+            // separate recognisers, so turning the figure is not a tap and does not open anything.
+            onTap: {
+                hapticFeedback.impactOccurred()
+                showLiftDetail = true
+            }
+        )
+        .overlay(alignment: .bottomLeading) {
+            Button {
+                hapticFeedback.impactOccurred()
+                // Turning it by hand ends the idle spin — otherwise the flip would animate against
+                // a rotation still running underneath it.
+                isFigureIdle = false
+                focusedFigureAngle = focusedFigureAngle == 0 ? 180 : 0
+            } label: {
+                Image(systemName: "rotate.3d")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.35))
+                    .rotationEffect(.degrees(-12))
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Turn the figure around")
+        }
+        .overlay(alignment: .bottomTrailing) {
+            // STRAIGHT TO THE BODY TAB. The figure here answers one lift; the Body tab answers the
+            // whole body, with the same mesh and the same muscle mapping — so a miniature of that
+            // figure is the most direct label the destination could have, and it needs no word.
+            //
+            // `.renderingMode(.original)` OVERRIDES THE CATALOGUE, which marks this asset as a
+            // template so the tab bar can tint it selected and unselected. A template collapses the
+            // art's twenty-odd greys into one flat colour — right for a tab bar glyph, wrong here,
+            // where the shading is the whole point of using the figure rather than an outline.
+            //
+            // `foregroundStyle` is therefore gone too: it does nothing to a non-template image, and
+            // leaving it would read as a tint that simply had no effect.
+            //
+            // 16x24, down from 20x30. Still larger than the rotate control opposite (an 11pt
+            // glyph) because the shading is the reason to use the figure at all, but it was
+            // competing with the model above it for attention when it is only a doorway.
+            //
+            // NOT back to 13x19, which was tried and rejected: at that size the shading was
+            // present and invisible, which is the worst of both — the file's full weight for a
+            // silhouette's worth of information. 16x24 is the floor this stays above.
+            Button {
+                hapticFeedback.impactOccurred()
+                selectedTab = .body
+            } label: {
+                Image("BullFigureIcon")
+                    .renderingMode(.original)
+                    .resizable()
+                    .scaledToFit()
+                    // 2:3, the source viewBox — squared off it would squash the figure.
+                    .frame(width: 16, height: 24)
+                    // Tap target deliberately NOT shrunk with the art. It is already near the
+                    // 44pt floor, and a doorway that is hard to hit is worse than one that is
+                    // slightly bigger than it looks.
+                    .frame(width: 34, height: 34)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open the Body tab")
+        }
+        // EXPLICIT HEIGHT, because the card no longer has one to lend. 168 is a little under the
+        // right column's own height, so the content sets the card and the figure fits inside it —
+        // the reverse would leave the figure sticking past the numbers.
+        //
+        // It is also a size dial, not a crop: the package's camera is orthographic and fits
+        // whichever dimension is limiting, so a shorter frame draws the whole body smaller rather
+        // than clipping head or feet.
+        .frame(width: 110, height: 168)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    /// Full e1RM above the bar, the bar, the distance to the next tier below it.
+    ///
+    /// THE TIER NAME IS NOT HERE ANY MORE — the badge carries it, and a card that names the tier
+    /// twice spends its quietest line saying something already said in colour at twice the size.
+    /// Its place above the bar went to the full-precision e1RM, which is the one number the rounded
+    /// hero figure above actively hides.
+    ///
+    /// The distance moved BELOW the bar so that the two things flanking it are not a value and a
+    /// target competing for the same line; above is where you are, below is what is left.
+    @ViewBuilder
+    private func focusedTierProgress(
+        e1rm: Double,
+        currentMin: Double,
+        nextMin: Double,
+        tier: StrengthTier?,
+        isNoneState: Bool,
+        unit: WeightUnit
+    ) -> some View {
+        let range = nextMin - currentMin
+        let progress = range > 0 ? min(max((e1rm - currentMin) / range, 0), 1) : 1
+        let distance = max(0, nextMin - e1rm)
+
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                if isNoneState {
+                    Image(systemName: e1rm > 0 ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 13))
+                        .foregroundStyle(e1rm > 0 ? Color.appAccent : .white.opacity(0.25))
+                }
+
+                Spacer(minLength: 0)
+
+                if e1rm > 0 {
+                    Text(String(format: "%.2f %@", unit.fromLbs(e1rm), unit.label))
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.5))
+                }
+            }
+            .frame(height: 12)
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.white.opacity(0.1))
+                        .frame(height: 6)
+
+                    if e1rm > 0, progress > 0 {
+                        Capsule()
+                            .fill(Color.appAccent)
+                            .frame(width: geo.size.width * progress, height: 6)
+                    }
+                }
+            }
+            .frame(height: 6)
+
+            HStack(spacing: 0) {
+                if e1rm > 0, !isNoneState, let nextTier = tier?.next {
+                    Text("\(unit.formatWeight2dp(distance)) \(unit.label) to ")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.45))
+                    Text(nextTier.title)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(nextTier.color)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(height: 12)
+        }
+    }
+
+    /// The Due-to-Worked scale, with a caret marking where this lift sits on it.
+    ///
+    /// SAMPLED FROM `LiftMomentum.tint`, so the gradient cannot drift from the tray's icons or from
+    /// the Analytics legend. Stops are evenly spaced and the caret is placed at the raw heat value,
+    /// which means THE COLOUR UNDER THE CARET IS EXACTLY THE COLOUR OF THIS LIFT'S ICON in the tray
+    /// above — the two readings are the same number drawn twice, and placing the caret linearly is
+    /// what keeps that true.
+    ///
+    /// A caret rather than a dot: it has a point, and a scale with no tick marks needs the marker
+    /// to say precisely where it is reading.
+    @ViewBuilder
+    private func focusedRecencySpectrum(exerciseId: UUID?) -> some View {
+        let heat = exerciseId.flatMap { liftHeat[$0] } ?? 0
+
+        VStack(alignment: .leading, spacing: 3) {
+            GeometryReader { geo in
+                let caretWidth: CGFloat = 9
+                let x = (geo.size.width - caretWidth) * CGFloat(min(max(heat, 0), 1))
+
+                ZStack(alignment: .topLeading) {
+                    FocusedSpectrumCaret()
+                        .fill(Color.white.opacity(0.75))
+                        .frame(width: caretWidth, height: 5)
+                        .offset(x: x)
+
+                    // 10, for a 5pt gap under the caret's point. Touching the bar, the marker read
+                    // as part of it; held well off, it reads as pointing at it.
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [0.0, 0.2, 0.4, 0.6, 0.8, 1.0].map { LiftMomentum.tint($0) },
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(height: 8)
+                        .offset(y: 10)
+                }
+            }
+            .frame(height: 18)
+
+            HStack(spacing: 0) {
+                Text("Due")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.white.opacity(0.4))
+                Spacer(minLength: 0)
+                Text("Worked")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.white.opacity(0.4))
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Trained recently: \(Int(heat * 100)) percent")
     }
 
     // MARK: - Sticky Exercise Banner
@@ -3040,10 +4780,19 @@ struct CheckInView: View {
     // tap (dotted outline + "Tap to load"); populated rows show the logged weight×
     // reps with a check. Same tap/preset/delete behavior as the original row.
 
-    // Header: prev/next date chevrons flanking a centered stack of "Sets Today"
-    // over the set-plan chip — one cohesive unit above the set rows.
+    // Header: everything on ONE row — back chevron, title, gap, set-plan chip, forward chevron.
+    //
+    // IT WAS TWO ROWS: the title stacked over the plan chip, centred, with the chevrons flanking
+    // the pair. That cost the widget about 30pt of height to say two things that fit side by side
+    // — the title is short and the chip is self-sizing, so the row had spare width the whole time
+    // and was spending height instead.
+    //
+    // The chevrons keep their horizontal positions at the extremes, so the date controls are
+    // exactly where the hand already expects them; they simply moved up onto the one row that is
+    // left. Reading order is now what the eye does anyway: where am I, what am I doing, how do I
+    // get elsewhere.
     private var verticalDateAndPlanHeader: some View {
-        HStack {
+        HStack(spacing: 4) {
             Button {
                 if let prev = previousSessionDate { viewingDate = prev }
             } label: {
@@ -3051,37 +4800,52 @@ struct CheckInView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(previousSessionDate != nil ? .white.opacity(0.6) : .white.opacity(0.2))
                     .padding(.vertical, 8)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 6)
                     .contentShape(Rectangle())
             }
             .disabled(previousSessionDate == nil)
 
-            Spacer()
+            Button {
+                if !isViewingToday { viewingDate = actualToday }
+            } label: {
+                HStack(spacing: 6) {
+                    // BEBAS, matching YOUR LIFTS on the tray and the exercise name on the card
+                    // above it. Those three are the same kind of thing — the name of the surface
+                    // you are looking at.
+                    Text(isViewingToday ? "Today's Sets" : viewingDate.formatted(.dateTime.month(.abbreviated).day()))
+                        .font(.bebasNeue(size: 20))
+                        .tracking(1.2)
+                        .foregroundColor(isViewingToday ? .white : .white.opacity(0.6))
+                        .lineLimit(1)
+                        // THE TITLE YIELDS, NOT THE CHIP. Sharing a row means someone has to give
+                        // when a plan name is long, and the chip is the one carrying information
+                        // the user chose — "Today's Sets" stays legible at 80% and is guessable
+                        // from two letters anyway.
+                        //
+                        // IT YIELDS FURTHER DURING A SESSION, because the chip grows a SESSION
+                        // badge beside the plan name and the two together need more room than 80%
+                        // of the title would leave. 80% was enough when the chip was one word; at
+                        // two it was not, and the chip wrapped onto itself while a third of this
+                        // row sat empty between the title and it.
+                        .minimumScaleFactor(sessionPlanItem != nil ? 0.62 : 0.8)
 
-            // "Sets Today" and the plan chip stacked as one cohesive unit, flanked
-            // by the date chevrons.
-            VStack(spacing: 8) {
-                Button {
-                    if !isViewingToday { viewingDate = actualToday }
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(isViewingToday ? "Today's Sets" : viewingDate.formatted(.dateTime.month(.abbreviated).day()))
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(isViewingToday ? .white : .white.opacity(0.6))
-                        if !isViewingToday {
-                            Image(systemName: "arrow.uturn.right")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.5))
-                        }
+                    if !isViewingToday {
+                        Image(systemName: "arrow.uturn.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.5))
                     }
                 }
-                .buttonStyle(.plain)
-                .allowsHitTesting(!isViewingToday)
-
-                verticalPlanSelector
             }
+            .buttonStyle(.plain)
+            .allowsHitTesting(!isViewingToday)
 
-            Spacer()
+            Spacer(minLength: 6)
+
+            // PRIORITY, SO THE SPACER IS WHAT GIVES. Without it the `HStack` divides the shortfall
+            // across both flexible children and the chip loses width it has no way to give back —
+            // the empty gap in the middle of the row stayed empty while the chip folded.
+            verticalPlanSelector
+                .layoutPriority(1)
 
             Button {
                 if let next = nextSessionDate { viewingDate = next }
@@ -3090,12 +4854,55 @@ struct CheckInView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(nextSessionDate != nil ? .white.opacity(0.6) : .white.opacity(0.2))
                     .padding(.vertical, 8)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 6)
                     .contentShape(Rectangle())
             }
             .disabled(nextSessionDate == nil)
         }
     }
+
+    /// Scrolls the expanded explainer into view, but ONLY if it does not already fit.
+    ///
+    /// AFTER A DELAY, because the block does not exist yet at the moment the toggle flips — it is
+    /// inserted by this very state change, and `scrollTo` on an id SwiftUI has not laid out does
+    /// nothing. 260ms clears the 200ms disclosure animation with a frame to spare, by which point
+    /// the anchor has reported where it landed.
+    ///
+    /// CONDITIONAL, because an unconditional `scrollTo(_:anchor: .bottom)` moves the view even when
+    /// the content is already fully visible — pulling the widget up to the screen's foot for no
+    /// reason. The test is the anchor's global y against `scrollViewport.maxY`, the foot of the
+    /// frame the content actually has to fit inside, with a few points of tolerance so a block
+    /// ending flush is left alone.
+    ///
+    /// Re-checks `isSetsRangesExpanded` on arrival: a quick tap-to-open-then-close would otherwise
+    /// scroll to a block that has already gone.
+    private func nudgeSetsExplainerIntoView() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) {
+            guard isSetsRangesExpanded, scrollViewport.height > 0 else { return }
+
+            // The last row anyone can see: the frame's foot, less the bar laid over it, less a
+            // margin so the block does not end flush against the chrome.
+            let margin: CGFloat = 16
+            let readableBottom = scrollViewport.maxY - scrollBottomInset - margin
+            guard setsExplainerBottomY > readableBottom else { return }
+
+            // ANCHORED BY FRACTION, NOT `.bottom`. `anchor` is a point in the VIEWPORT, and the
+            // viewport's 1.0 is behind the tab bar — so `.bottom` parked the target exactly where
+            // it could not be read. This is the same point expressed as a fraction of the frame,
+            // which is also the idiom the progress-options scroll already uses.
+            let y = max(0, min(1, (scrollViewport.height - scrollBottomInset - margin) / scrollViewport.height))
+
+            withAnimation(.easeInOut(duration: 0.32)) {
+                scrollProxy?.scrollTo("setsExplainerBottom", anchor: UnitPoint(x: 0.5, y: y))
+            }
+        }
+    }
+
+    /// Ceiling on the plan name inside the session chip — see the note at its `truncationMode`.
+    ///
+    /// 78pt fits "Compact Stand…" at 12pt semibold and leaves the row's 375pt budget able to show
+    /// the title at its 62% floor with a few points to spare. Raising it starts eating the title.
+    private static let planChipNameMaxWidth: CGFloat = 78
 
     // A small, self-sizing bordered chip (catalog icon + plan name + chevron) that
     // sits just under the Today row as a group — distinct from the full-width rows.
@@ -3127,6 +4934,19 @@ struct CheckInView: View {
                 Text(item.planName)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Color.appAccent)
+                    // `lineLimit(1)` IS THE ACTUAL FIX. A squeezed `Text` does not truncate by
+                    // default, it goes multi-line — which is what turned this chip into a
+                    // two-line block with "Standard" stacked above "SESSION". One line means it
+                    // truncates instead, which is the right failure.
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    // AND IT NEEDS A CEILING. `fixedSize` was tried here and over-corrected: the
+                    // chip then refused to give any width at all, and a long plan name — the
+                    // built-ins run to "Compact Standard" and "Grease the Groove" — pushed the
+                    // title out entirely. At 375pt the row holds two chevrons, the title and this
+                    // chip, and something has to be bounded. The plan name is the only part of the
+                    // chip that varies, so it is the part that gets capped.
+                    .frame(maxWidth: Self.planChipNameMaxWidth, alignment: .leading)
 
                 // "SESSION", not "PLAN". This sits immediately beside the plan's own name
                 // ("Standard"), where a badge reading PLAN says the same word twice and
@@ -3136,6 +4956,8 @@ struct CheckInView: View {
                     .font(.system(size: 8, weight: .bold))
                     .tracking(0.6)
                     .foregroundStyle(Color.appAccent)
+                    .lineLimit(1)
+                    .fixedSize()
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
                     .background(Capsule().fill(Color.appAccent.opacity(0.16)))
@@ -3292,9 +5114,26 @@ struct CheckInView: View {
                         .foregroundStyle(color)
                 }
             } else if isPendingBaseline {
-                // No load affordance: the baseline is user-driven by definition —
-                // there is no e1RM yet, so no preset exists to suggest or load.
-                EmptyView()
+                // "Tap", AND NOTHING ELSE. The other states pair their hint with a glyph —
+                // `arrow.down.circle` for a loadable row, `chevron.down` for the progress options —
+                // and both of those promise something this row cannot deliver: the baseline is
+                // user-driven by definition, so with no e1RM there is no preset to suggest or load.
+                //
+                // The row IS tappable though — it flashes the inputs below — so it had the one
+                // state on the widget that did something and advertised nothing. A word with no
+                // icon says "this responds" without implying what it would load.
+                //
+                // Italic, which is the one typographic register not already in use here: every
+                // other hint on the row is upright at this size, so it reads as an aside rather
+                // than as another value.
+                Text("Tap")
+                    .font(.system(size: 11, weight: .medium).italic())
+                    .foregroundStyle(.white.opacity(0.4))
+                    // The other right-hand states end in a glyph whose own bounding box holds them
+                    // off the row's edge; a bare word has no such margin and sat almost against
+                    // it. 14 on top of the row's own 12 puts the word 26pt in, which is clear of
+                    // the rounded corner rather than merely inside it.
+                    .padding(.trailing, 14)
             } else if isProgress {
                 HStack(spacing: 4) {
                     if isNext {
@@ -4060,9 +5899,11 @@ struct CheckInView: View {
                 AmplitudeService.shared.track(
                     .setsHowItWorksToggled(isExpanded: !isSetsRangesExpanded)
                 )
+                let willExpand = !isSetsRangesExpanded
                 withAnimation(.easeInOut(duration: 0.2)) {
                     isSetsRangesExpanded.toggle()
                 }
+                if willExpand { nudgeSetsExplainerIntoView() }
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "questionmark.circle")
@@ -4122,6 +5963,26 @@ struct CheckInView: View {
                         Spacer(minLength: 0)
                     }
                     .padding(.top, 12)
+
+                    // Zero-height anchor at the very foot of the expansion, which is what
+                    // `scrollTo(_:anchor: .bottom)` aims at — and which reports where it has
+                    // landed so the nudge can be skipped when it is already on screen.
+                    // `onGeometryChange`, NOT a `GeometryReader` with `onChange` — and this is why
+                    // the nudge did nothing. `onChange` fires on a CHANGE, and this anchor is
+                    // created by the very state change that opens the block, so there is no
+                    // previous value to differ from: it never fired, `setsExplainerBottomY` stayed
+                    // at 0, and the overflow test was comparing 0 against the viewport's foot.
+                    //
+                    // `onGeometryChange` reports on first layout as well as on every change, which
+                    // is exactly what a view that has just been inserted needs.
+                    Color.clear
+                        .frame(height: 1)
+                        .id("setsExplainerBottom")
+                        .onGeometryChange(for: CGFloat.self) { proxy in
+                            proxy.frame(in: .global).maxY
+                        } action: { newMaxY in
+                            setsExplainerBottomY = newMaxY
+                        }
                 }
                 .padding(.top, 6)
                 .transition(.opacity)
@@ -4443,21 +6304,48 @@ struct CheckInView: View {
     private func deleteExercise(_ exercise: Exercise) {
         guard !exercise.isBuiltIn else { return }
         let exerciseId = exercise.id
+
+        // IDS ARE CAPTURED BEFORE THE LOCAL DELETE, because the local delete here is a HARD one
+        // — the rows are gone from the context afterwards and there is nothing left to read an
+        // id from. The backend does not cascade (see `processEstimated1RMRetryQueue`), so every
+        // child has to be named explicitly or it is orphaned up there forever.
         let setsDescriptor = FetchDescriptor<LiftSet>(
             predicate: #Predicate { $0.exercise?.id == exerciseId }
         )
         let setsToDelete = (try? modelContext.fetch(setsDescriptor)) ?? []
+        let setIds = setsToDelete.map(\.id)
         for set in setsToDelete { modelContext.delete(set) }
 
         let e1rmDescriptor = FetchDescriptor<Estimated1RM>(
             predicate: #Predicate { $0.exercise?.id == exerciseId }
         )
         let estimatesToDelete = (try? modelContext.fetch(e1rmDescriptor)) ?? []
+        let e1rmRefs = estimatesToDelete.map { (id: $0.id, setId: $0.setId) }
         for estimate in estimatesToDelete { modelContext.delete(estimate) }
 
         exercise.deleted = true
         try? modelContext.save()
-        Task { await SyncService.shared.syncExercise(exercise) }
+
+        // `deleteExercise`, NOT `syncExercise`.
+        //
+        // This used to push the soft-deleted exercise through the UPSERT endpoint, which does
+        // not look at `deleted` at all — the handler builds its UpdateExpression from name,
+        // notes, icon, loadType and movementType and never reads the flag. So the delete landed
+        // locally, looked like it had worked, and the exercise stayed alive on the backend
+        // along with every set logged against it. A reinstall or a second device imported it
+        // back with `deleted = false` and the whole history returned.
+        //
+        // `LegacyCheckInView.deleteExercise` has always called the right one; the live path is
+        // what drifted. Only custom exercises can reach here (`isBuiltIn` is guarded above) and
+        // production currently holds zero custom exercises, which is the only reason this has
+        // never been reported.
+        Task {
+            for ref in e1rmRefs {
+                await SyncService.shared.deleteEstimated1RM(estimated1RMId: ref.id, liftSetId: ref.setId)
+            }
+            await SyncService.shared.deleteLiftSet(setIds)
+            await SyncService.shared.deleteExercise(exerciseId)
+        }
     }
 
     // MARK: - Weight Picker
@@ -6430,10 +8318,42 @@ struct CheckInView: View {
         pendingCalibrationEstimated = nil
     }
 
+    /// SELECTS WITHIN YOUR LIFTS; NEVER CHANGES GROUP.
+    ///
+    /// This used to set `activeGroupId = tierExercisesId`, which was the last live writer of that
+    /// property — so a deep link from Progress silently moved the whole Lift tab onto Strength
+    /// Tier and left it there, which is most of why Your Lifts did not look fixed.
+    ///
+    /// It does not need to switch. The five strength-tier lifts are Your Lifts' FLOOR — the group
+    /// is guaranteed to contain all five and `restoreFloor` keeps them at the head of the list —
+    /// so the exercise this is asked to reach is always already in the active group.
+    /// Writes Your Lifts' membership and pushes it.
+    ///
+    /// Identical three steps to `GroupEditorView.updateGroup` — mutate, stamp, save, sync — and
+    /// deliberately so. `BodyLiftBasket.toggle` is the third writer of this same group, and the
+    /// moment they stop agreeing about `lastModifiedDatetime` or about calling `syncGroup`, one
+    /// of them starts losing edits.
+    private func updateYourLifts(exerciseIds: [UUID]) {
+        guard let group = allGroups.first(where: {
+            $0.groupId == ExerciseGroup.yourLiftsId && !$0.deleted
+        }) else { return }
+
+        group.exerciseIds = exerciseIds
+        group.lastModifiedDatetime = Date()
+        try? modelContext.save()
+        Task { await SyncService.shared.syncGroup(group) }
+    }
+
     private func navigateToTierExercise(_ exerciseId: UUID) {
-        let needsGroupChange = activeGroupId != ExerciseGroup.tierExercisesId
+        // BELT AND BRACES WITH THE `onChange` ABOVE. That one covers every path where the index
+        // actually changes; this covers the one where it does not — a group change that lands the
+        // new exercise on the same index the muted one occupied. Cheap, and the alternative is a
+        // highlight that stays dark for no reason the user can see.
+        isLiftSelectionMuted = false
+
+        let needsGroupChange = activeGroupId != ExerciseGroup.yourLiftsId
         if needsGroupChange {
-            activeGroupId = ExerciseGroup.tierExercisesId
+            activeGroupId = ExerciseGroup.yourLiftsId
             DispatchQueue.main.async {
                 if let index = activeGroupExercises.firstIndex(where: { $0.id == exerciseId }) {
                     selectedLiftIndex = index
@@ -6749,28 +8669,57 @@ struct CheckInView: View {
         }
     }
 
-    // MARK: - Active Group Persistence (UserDefaults, 6-hour expiry)
+    // MARK: - Active Group Persistence (UserDefaults, durable)
 
+    /// NO LONGER EXPIRES — 2026-11-23. This carried a 6-hour window, after which the active group
+    /// silently reverted to Strength Tier.
+    ///
+    /// That was right while the group picker was a transient "I'm doing a different split today"
+    /// dropdown: a non-default group was a within-session choice and resetting it was a kindness.
+    /// It is wrong now. The Your Lifts tray IS the active group, hand-ordered and drag-arranged, so
+    /// the choice is a standing preference — and with the dropdown gone, a user who came back the
+    /// next morning found themselves on Strength Tier with no visible way back.
+    ///
+    /// The timestamp is still written, so reinstating the window is restoring the one line below.
+    /// Where a fresh install lands. `ExerciseGroup.yourLiftsId`, not Strength Tier.
+    ///
+    /// A PRODUCT DECISION, flagged as one: the tray is called Your Lifts and its whole design is a
+    /// basket that grows, so opening on the five tier lifts alone showed the feature with nothing
+    /// in it. Reverting is changing this one constant back to `tierExercisesId`.
+    private static let defaultGroupId = ExerciseGroup.yourLiftsId
+
+    /// ALWAYS YOUR LIFTS. A cold start never resumes a previously selected group.
+    ///
+    /// The stored value is deliberately ignored rather than deleted. Two reasons:
+    ///
+    /// 1. **It would otherwise strand people.** Every existing account has `tierExercisesId`
+    ///    written here, because that was the default until this cycle — so honouring the stored
+    ///    value would open the redesigned tab on Strength Tier for all 728 of them. A few have a
+    ///    custom group stored and would land somewhere even further from the point. Ignoring the
+    ///    key fixes that for everyone with no migration, no version flag, and nothing to run once.
+    /// 2. **Group switching is a hidden capability now**, reachable only through the plus button.
+    ///    A hidden control that silently changes what you see on every subsequent launch is how
+    ///    someone ends up in a group they do not remember choosing and cannot find their way out
+    ///    of.
+    ///
+    /// Switching still holds for the rest of the session — this is read once, at init.
+    ///
+    /// `persistActiveGroup` deliberately keeps writing the key. Nothing reads it today, but it
+    /// costs nothing and restoring the old behaviour is deleting this function's body.
     private static func restoredActiveGroupId() -> UUID {
-        let defaults = UserDefaults.standard
-        guard let idString = defaults.string(forKey: "activeGroupId"),
-              let id = UUID(uuidString: idString),
-              let timestamp = defaults.object(forKey: "activeGroupIdTimestamp") as? Date,
-              Date().timeIntervalSince(timestamp) < 6 * 3600,
-              id != ExerciseGroup.tierExercisesId
-        else { return ExerciseGroup.tierExercisesId }
-        return id
+        defaultGroupId
     }
 
+    /// EVERY GROUP IS WRITTEN, including the default.
+    ///
+    /// It used to clear the key for Strength Tier, on the theory that "no stored value" and "the
+    /// default" were the same thing. They stopped being the same the moment the default changed:
+    /// clearing on the default would have meant selecting Strength Tier, relaunching, and landing
+    /// on Your Lifts instead — a choice that silently did not take.
     private func persistActiveGroup(_ id: UUID) {
         let defaults = UserDefaults.standard
-        if id == ExerciseGroup.tierExercisesId {
-            defaults.removeObject(forKey: "activeGroupId")
-            defaults.removeObject(forKey: "activeGroupIdTimestamp")
-        } else {
-            defaults.set(id.uuidString, forKey: "activeGroupId")
-            defaults.set(Date(), forKey: "activeGroupIdTimestamp")
-        }
+        defaults.set(id.uuidString, forKey: "activeGroupId")
+        defaults.set(Date(), forKey: "activeGroupIdTimestamp")
     }
 
     // MARK: - Active Exercise Persistence (UserDefaults, 6-hour expiry)

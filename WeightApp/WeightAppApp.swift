@@ -11,6 +11,13 @@ import Sentry
 import FirebaseCore
 import FirebaseAnalytics
 
+// Needed in EVERY configuration: `BullAsset.prewarm()` below runs in release builds too. (It was
+// once DEBUG-only, when the only use was validating the muscle data at launch — that validation
+// is still DEBUG-only, but the import can't be.) `MuscleActivation` deliberately does not import
+// the package itself — it takes the set of legal region ids as a parameter, which is what keeps
+// the anatomy data decoupled from the renderer.
+import BullMuscleMap
+
 @main
 struct WeightAppApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
@@ -18,7 +25,6 @@ struct WeightAppApp: App {
     @StateObject private var authViewModel = AuthViewModel()
     @State private var showSplash = true
     @State private var showWelcome = true
-    @State private var showSafetyDisclaimer = true
     @State private var initialExerciseId: UUID? = nil
     @State private var showOnboarding = true
     @State private var showUpsell = false
@@ -185,12 +191,29 @@ struct WeightAppApp: App {
                         // Developer row: it is the design every conversion number before this
                         // release was measured against, and the only honest comparison if the
                         // new one underperforms.
-                        IntroOfferPaywallView(source: SubscriptionConfig.UpsellSource.postOnboarding) { _ in
-                                        withAnimation(.easeInOut(duration: 0.4)) {
-                                            authViewModel.completePostAuthFlow()
-                                        }
-                                    }
-                                    .transition(.opacity)
+                        //
+                        // FOURTH STATE, AND THE FIRST ONE NOT SHIPPED TO EVERYONE AT ONCE.
+                        // `BodyMapPaywallView` (2026-12-02) leads with the muscle map instead of
+                        // with a described session — it can, because every built-in exercise is
+                        // now mapped across muscle-map v3's 37 regions, which was not true for
+                        // any previous version of this slot.
+                        //
+                        // STAGING ONLY until it is explicitly promoted. A paywall is the one
+                        // screen where being wrong costs revenue directly rather than costing a
+                        // retry, and the three states before this one were each shipped whole
+                        // and judged afterwards — one of them had to be reverted eight days
+                        // later. This mirrors `OnboardingView`'s `devScreens` / `realScreens`
+                        // split, which exists for the same reason.
+                        //
+                        // THE SPLIT MOVED TO `PremiumPaywall`, which now carries it for every CTA
+                        // in the app rather than for this slot and the More tab header separately.
+                        // The gate and its reasoning are unchanged; promoting is one line there.
+                        PremiumPaywall(source: .postOnboarding) { _ in
+                            withAnimation(.easeInOut(duration: 0.4)) {
+                                authViewModel.completePostAuthFlow()
+                            }
+                        }
+                        .transition(.opacity)
                                 }
                             } else {
                                 WelcomeBackView {
@@ -209,20 +232,29 @@ struct WeightAppApp: App {
                         }
                     } else {
                         if showWelcome {
-                            WelcomeView(onContinue: {
+                            // PROMOTED 2026-12-04, replacing `WelcomeView` — the logo, "Strength
+                            // Tracker" and four bullets. The new screen leads with the muscle map,
+                            // which is the thing the app can do that nothing else can, and drops
+                            // the bullets and the staggered entrance entirely: the button is on
+                            // screen in the first frame.
+                            //
+                            // `WelcomeView` IS STILL HERE AND STILL BUILDS. Reverting is swapping
+                            // the type name back on this line; nothing else refers to either. It
+                            // is also reachable from More -> Developer -> Flows & Previews, so the
+                            // two can be compared without editing code.
+                            WelcomeViewV2(onContinue: {
                                 withAnimation(.easeInOut(duration: 0.4)) {
                                     showWelcome = false
                                 }
                             }, splashVisible: showSplash)
                             .transition(.opacity)
-                        } else if showSafetyDisclaimer {
-                            SafetyDisclaimerView {
-                                withAnimation(.easeInOut(duration: 0.4)) {
-                                    showSafetyDisclaimer = false
-                                }
-                            }
-                            .transition(.opacity)
                         } else {
+                            // STRAIGHT TO SIGN-UP as of 2026-12-04. A full-screen safety
+                            // disclaimer used to sit here, between the welcome screen and this
+                            // one, and everybody had to dismiss it before they could make an
+                            // account. The same content is now a sheet behind "Safety info" in
+                            // `AuthView`'s legal line, and the acknowledgement it carried is in
+                            // that line — above the button that actually constitutes agreeing.
                             AuthView(authViewModel: authViewModel)
                                 .transition(.opacity)
                         }
@@ -233,7 +265,6 @@ struct WeightAppApp: App {
                 .animation(.easeInOut(duration: 0.4), value: showOnboarding)
                 .animation(.easeInOut(duration: 0.4), value: showUpsell)
                 .animation(.easeInOut(duration: 0.4), value: showWelcome)
-                .animation(.easeInOut(duration: 0.4), value: showSafetyDisclaimer)
                 .preferredColorScheme(.dark)
                 .opacity(showSplash ? 0 : 1)
                 .ignoresSafeArea(.keyboard)
@@ -282,7 +313,10 @@ struct WeightAppApp: App {
             // in the app" is the requirement, and the unlock that schedules it happens on the
             // Lift tab ten seconds earlier, by which time they may be anywhere.
             .fullScreenCover(isPresented: $tierUnlockUpsell.isPresented) {
-                IntroOfferPaywallView(source: SubscriptionConfig.UpsellSource.tierUnlock) { _ in
+                // Through the presenter like every other surface. This one is unprompted rather
+                // than tapped, which is why `tierUnlock` keeps its own funnel row — but there is no
+                // reason for it to show a different DESIGN from the paywall a tap would open.
+                PremiumPaywall(source: .tierUnlock) { _ in
                     tierUnlockUpsell.dismiss()
                 }
             }
@@ -299,9 +333,89 @@ struct WeightAppApp: App {
                 authViewModel.setModelContext(context)
                 EntitlementsService.shared.setModelContext(context)
 
-                // Seed set plan and group defaults
+                // THE MUSCLE DATA IS CHECKED HERE, LOUDLY, AND ONLY IN DEBUG.
+                //
+                // `muscle_involvement.json` is the app's first bundled JSON, and the project uses
+                // a synchronized root group — so the file's membership in Copy Bundle Resources
+                // is inferred by Xcode rather than declared by anyone. If that inference fails,
+                // every exercise maps to nothing and the figure simply never lights, which looks
+                // exactly like a rendering bug. This turns that into a sentence naming the cause.
+                //
+                // The unmapped count is reported, not failed. All 137 are mapped as of map v3,
+                // so the useful signal now is a NON-zero count: it means a newly added exercise
+                // has no muscle data yet. This also catches the reverse — a muscle-map drop that
+                // adds or renames regions makes previously-legal ids illegal, and that is
+                // reported by name rather than as a dark figure.
+                #if DEBUG
+                let muscleCheck = MuscleActivation.validate(
+                    knownRegionIDs: Set(BullAsset.regions.map(\.id))
+                )
+                if !muscleCheck.problems.isEmpty {
+                    print("⚠️ muscle_involvement.json — \(muscleCheck.problems.count) problem(s):")
+                    muscleCheck.problems.prefix(25).forEach { print("   \($0)") }
+                    if muscleCheck.problems.count > 25 {
+                        print("   …and \(muscleCheck.problems.count - 25) more")
+                    }
+                    assertionFailure("muscle_involvement.json is invalid — see console")
+                } else {
+                    print("✅ muscle_involvement.json valid — "
+                          + "\(muscleCheck.unmapped) of \(Exercise.builtInTemplates.count) "
+                          + "exercises still have no muscles")
+                }
+                #endif
+
+                // Seed set plan, exercise and group defaults
                 SeedService.seedSetPlans(context: context)
-                SeedService.seedGroups(context: context)
+
+                // Separate call because it is the one part of set-plan seeding that TALKS to the
+                // backend, and so is gated on the initial sync having finished. Seeding itself is
+                // purely local and safe at any time; defaulting the active plan is not, because a
+                // nil active plan on an unsynced device means "not fetched yet", not "none".
+                SyncService.shared.applyActiveSetPlanDefaultIfNeeded(context: context)
+
+                // EXERCISES SEEDED AT LAUNCH, which they were not before.
+                //
+                // `seedExercises` only ever ran from a debug button in More, so a built-in added
+                // in a release reached fresh installs and nobody else — with no error anywhere.
+                // The initial sync could not deliver it either: it returns early once
+                // `syncComplete` is set, and even when it does run, its create-defaults branch
+                // fires only if the backend is EMPTY. An existing account has 132 rows up there,
+                // so it takes the import branch, which writes back only what is already there.
+                //
+                // Safe to run every launch: it matches on the reserved exercise id, so it
+                // inserts only what is genuinely absent, and on rows that already exist it
+                // rewrites nothing but the template-derived fields — name, icon, load type,
+                // movement type. Notes, weight increment, barbell weight and the e1RM cache are
+                // untouched, and custom exercises are never looked at.
+                SyncService.shared.queueExerciseUpserts(
+                    SeedService.seedExercises(context: context)
+                )
+
+                // THE PATH BY WHICH "YOUR LIFTS" REACHES EXISTING USERS.
+                //
+                // This call already created the group locally for everyone — it runs on every
+                // launch and is gated on neither `syncComplete` nor authentication. What was
+                // missing is anything telling the sync layer a group had appeared, so it never
+                // left the device. `createAndSyncDefaultGroups`, the only code that pushes
+                // groups up, sits inside `performInitialSync`, which returns immediately for
+                // anyone who already has an account.
+                //
+                // Queueing rather than pushing is deliberate: this runs before the
+                // `isAuthenticated` check below, so a direct upsert would fail for a signed-out
+                // user and be lost. The queue is drained a few lines down and on every
+                // subsequent launch, so a failure here simply retries rather than stranding
+                // anyone.
+                SyncService.shared.queueGroupUpserts(
+                    SeedService.seedGroups(context: context)
+                )
+
+                // AFTER `seedGroups`, NOT WITH THE OTHER CONTEXT INJECTIONS ABOVE.
+                //
+                // The Body tab's Your Lifts reads the real `ExerciseGroup`, and `setModelContext`
+                // immediately refreshes from it. Wiring this up before seeding would read a store
+                // where the group does not exist yet on a first launch, publish an empty list, and
+                // leave the figure's Coverage blank until something else happened to refresh it.
+                BodyLiftBasket.shared.setModelContext(context)
 
                 // Refresh currentE1RMLocalCache from 12 months of Estimated1RM data
                 do {
@@ -383,6 +497,23 @@ struct WeightAppApp: App {
                     }
                 }
 
+                // DECODE THE BULL BEHIND THE SPLASH.
+                //
+                // The muscle map is 14.6MB across four files, and decoding it was the long pole
+                // in the first frame any figure drew. It used to happen lazily, on first draw —
+                // which on a cold install meant it happened while the user was looking at the
+                // welcome screen, so the figure arrived in two stages. The splash is 1.5s of
+                // cover; starting the work here means it is finished before the screen it is for
+                // even appears.
+                //
+                // ONLY WHEN SIGNED OUT, because that is the only path that opens on a figure. It
+                // allocates ~15MB for the life of the process, and a signed-in user going to the
+                // Lift tab may never show a map at all — their first one is behind a tab tap,
+                // which is a far less exposed place to spend the time.
+                if !authViewModel.isAuthenticated {
+                    BullAsset.prewarm()
+                }
+
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                     withAnimation(.easeOut(duration: 0.5)) {
                         showSplash = false
@@ -399,7 +530,6 @@ struct WeightAppApp: App {
             .onChange(of: authViewModel.isAuthenticated) { _, isAuthenticated in
                 if !isAuthenticated {
                     showWelcome = true
-                    showSafetyDisclaimer = true
                     showOnboarding = true
                 }
             }
@@ -409,29 +539,61 @@ struct WeightAppApp: App {
                 }
             }
             .onChange(of: scenePhase) { _, newPhase in
-                if newPhase == .active && authViewModel.isAuthenticated {
-                    Task { await NarrativeBadgeService.shared.refreshOnAppOpen() }
-                    // Periodic re-push of device metadata; change-detected, so it's a no-op network-wise
-                    // unless the timezone/locale/language actually changed since last sync.
-                    Task { await SyncService.shared.syncDeviceMetadataIfNeeded() }
+                guard newPhase == .active else { return }
 
-                    // WARM THE STOREKIT PRODUCT CACHE, and it is an analytics fix as much as a
-                    // latency one.
+                // WARM THE STOREKIT PRODUCT CACHE, and it is an analytics fix as much as a
+                // latency one.
+                //
+                // `premiumUpsellShown` moved from `onAppear` into the `.task` that resolves
+                // pricing, because an impression that cannot say which price was on screen
+                // is useless for measuring a repricing. The cost of that move is a window:
+                // on the FIRST paywall of a launch, products are cold, and a reader who
+                // dismisses inside the round trip generates no impression at all — which
+                // does not merely lose a row, it biases the conversion RATE upward by
+                // shrinking its denominator precisely for the least interested readers.
+                //
+                // `Product.products(for:)` caches on `PurchaseService`, so doing it here
+                // makes every paywall's resolution effectively instant and closes the
+                // window. It also means the tier-unlock paywall, which appears unprompted
+                // ten seconds after an unlock, never shows a price-less first frame.
+                //
+                // DELIBERATELY OUTSIDE THE `isAuthenticated` GATE BELOW, and this was a real bug.
+                // On a fresh install the scene reaches `.active` BEFORE the account exists, so the
+                // gate skipped the warm — and because the app then stays active through sign-up and
+                // the whole onboarding flow, `scenePhase` never changes again and the warm never
+                // fired at all. The post-onboarding paywall was therefore the one paywall
+                // guaranteed to hit a cold cache, which is exactly where it was observed: prices
+                // blank, then popping in a moment later.
+                //
+                // Nothing here needs an account. `Product.products(for:)` is an App Store catalogue
+                // query, not a purchase or an entitlement check, so gating it on auth only ever
+                // withheld the warm from the readers who had not signed in yet — the new ones.
+                Task {
+                    await PurchaseService.shared.loadProducts()
+                    // AND THE PRICING CONTEXT, WHICH IS THE OTHER HALF OF THE LATENCY.
                     //
-                    // `premiumUpsellShown` moved from `onAppear` into the `.task` that resolves
-                    // pricing, because an impression that cannot say which price was on screen
-                    // is useless for measuring a repricing. The cost of that move is a window:
-                    // on the FIRST paywall of a launch, products are cold, and a reader who
-                    // dismisses inside the round trip generates no impression at all — which
-                    // does not merely lose a row, it biases the conversion RATE upward by
-                    // shrinking its denominator precisely for the least interested readers.
+                    // Warming `loadProducts` alone was not enough and the reason is a second round
+                    // trip: `pricingContext` awaits `trialState`, which asks StoreKit
+                    // `subscription.isEligibleForIntroOffer`. That answer is cached — but only once
+                    // something has asked for it, and until this ran nothing did until the paywall
+                    // itself. So the catalogue was warm, the eligibility was not, and the paywall
+                    // still blocked on a network call before it could say whether the CTA offers a
+                    // trial. Resolving it here makes the paywall's own `.task` a cache read.
                     //
-                    // `Product.products(for:)` caches on `PurchaseService`, so doing it here
-                    // makes every paywall's resolution effectively instant and closes the
-                    // window. It also means the tier-unlock paywall, which appears unprompted
-                    // ten seconds after an unlock, never shows a price-less first frame.
-                    Task { await PurchaseService.shared.loadProducts() }
+                    // The result is DISCARDED on purpose. Nothing here needs the value; the point
+                    // is the side effect of populating `cachedTrialState`. The offer window and
+                    // countdown are deliberately NOT cached and are recomputed per presentation, so
+                    // warming cannot pin a stale clock.
+                    _ = await IntroOfferService.shared.pricingContext(
+                        purchaseService: PurchaseService.shared
+                    )
                 }
+
+                guard authViewModel.isAuthenticated else { return }
+                Task { await NarrativeBadgeService.shared.refreshOnAppOpen() }
+                // Periodic re-push of device metadata; change-detected, so it's a no-op network-wise
+                // unless the timezone/locale/language actually changed since last sync.
+                Task { await SyncService.shared.syncDeviceMetadataIfNeeded() }
             }
             .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
                 // Universal link opened the app

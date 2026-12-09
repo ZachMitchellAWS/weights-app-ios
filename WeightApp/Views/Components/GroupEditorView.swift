@@ -18,12 +18,49 @@ struct GroupEditorView: View {
 
     private let hapticFeedback = UIImpactFeedbackGenerator(style: .light)
 
-    private var builtInGroups: [ExerciseGroup] {
-        allGroups.filter { !$0.isCustom }.sorted { $0.sortOrder < $1.sortOrder }
+    /// SPLIT BY WHO OWNS THE CONTENTS, not by `isCustom`.
+    ///
+    /// Your Lifts is `isCustom == false` so that `SeedService` creates it and can repair it if it
+    /// goes missing — but its exercises are the user's choices, listed in
+    /// `ExerciseGroup.userOwnedContentIds` so seeding never rewrites them. Filing it under Presets
+    /// on the strength of that flag put it in the one section the editor refuses to edit, which
+    /// made the group's whole purpose unreachable.
+    ///
+    /// It belongs with the user's groups, because that is what it is.
+    /// Set true to bring the six shipped presets back into the list. See `builtInGroups`.
+    ///
+    /// A constant rather than deleting the block: the section still compiles, so reviving it is
+    /// one word, and `if false &&` would have drawn an unreachable-code warning.
+    private static let showsPresets = false
+
+    /// Your Lifts, alone. It is the group the Lift tab is built around, so it gets its own
+    /// section at the top rather than sitting as one row among the user's groups.
+    private var yourLiftsGroup: ExerciseGroup? {
+        allGroups.first { $0.groupId == ExerciseGroup.yourLiftsId }
     }
 
+    /// NOT RENDERED ANY MORE — the six shipped presets (Strength Tier, Deadlifts+, Squats+,
+    /// Bench Press+, Barbell Rows+, OHP+).
+    ///
+    /// They are still seeded on every launch and still live on the backend; only the section is
+    /// gone. Removing the records would be the destructive version of this and buys nothing —
+    /// `tierExercisesId` is still referenced by the Lift tab, and bringing the section back is
+    /// deleting the `false &&` below.
+    ///
+    /// Hidden because the app now has one group that matters. A list where Your Lifts is the
+    /// seventh row of a preset menu says the opposite of what the redesign is for.
+    private var builtInGroups: [ExerciseGroup] {
+        allGroups
+            .filter { !$0.isCustom && !ExerciseGroup.userOwnedContentIds.contains($0.groupId) }
+            .sorted { $0.sortOrder < $1.sortOrder }
+    }
+
+    /// The user's own groups, below Your Lifts. Your Lifts is excluded here now that it has a
+    /// section of its own — it used to be lumped in with these.
     private var customGroups: [ExerciseGroup] {
-        allGroups.filter { $0.isCustom }.sorted { $0.sortOrder < $1.sortOrder }
+        allGroups
+            .filter { $0.isCustom }
+            .sorted { $0.sortOrder < $1.sortOrder }
     }
 
     var body: some View {
@@ -67,12 +104,21 @@ struct GroupEditorView: View {
 
                 ScrollView {
                     VStack(spacing: 16) {
-                        // Built-in section
-                        if !builtInGroups.isEmpty {
+                        // Your Lifts — first, alone, and always present. `seedGroups` recreates
+                        // it on any launch where it is missing, so the optional is defensive
+                        // rather than a state anyone should reach.
+                        if let yourLifts = yourLiftsGroup {
+                            sectionHeader("Your Lifts")
+
+                            groupCard(group: yourLifts, isEditable: true, isDeletable: false)
+                        }
+
+                        // Presets — deliberately not shown. See `builtInGroups`.
+                        if Self.showsPresets, !builtInGroups.isEmpty {
                             sectionHeader("Presets")
 
                             ForEach(builtInGroups, id: \.groupId) { group in
-                                groupCard(group: group, isEditable: false)
+                                groupCard(group: group, isEditable: false, isDeletable: false)
                             }
                         }
 
@@ -81,7 +127,14 @@ struct GroupEditorView: View {
                             sectionHeader("Your Groups")
 
                             ForEach(customGroups, id: \.groupId) { group in
-                                groupCard(group: group, isEditable: true)
+                                // All deletable: this list is now only the user's own groups,
+                                // Your Lifts having moved to its own section above. Deleting a
+                                // seeded group would undo itself at the next launch anyway.
+                                groupCard(
+                                    group: group,
+                                    isEditable: true,
+                                    isDeletable: true
+                                )
                             }
                         }
                     }
@@ -141,7 +194,7 @@ struct GroupEditorView: View {
     }
 
     @ViewBuilder
-    private func groupCard(group: ExerciseGroup, isEditable: Bool) -> some View {
+    private func groupCard(group: ExerciseGroup, isEditable: Bool, isDeletable: Bool) -> some View {
         let isActive = activeGroupId == group.groupId
 
         VStack(alignment: .leading, spacing: 10) {
@@ -163,7 +216,11 @@ struct GroupEditorView: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)
 
-                        if !group.isCustom {
+                        // Not on Your Lifts: it is built in, but calling it a preset in the one
+                        // section where everything else is editable would be the badge contradicting
+                        // the pencil beside it.
+                        if !group.isCustom,
+                           !ExerciseGroup.userOwnedContentIds.contains(group.groupId) {
                             Text("PRESET")
                                 .font(.system(size: 9, weight: .bold))
                                 .foregroundStyle(.white.opacity(0.4))
@@ -194,7 +251,9 @@ struct GroupEditorView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                }
 
+                if isDeletable {
                     Button {
                         hapticFeedback.impactOccurred()
                         groupToDelete = group
@@ -310,19 +369,27 @@ struct GroupFormSheet: View {
 
                 ScrollView {
                     VStack(spacing: 20) {
-                        // Name field
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("NAME")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.white.opacity(0.5))
+                        // Name field — HIDDEN FOR YOUR LIFTS, which is a fixed group. Offering
+                        // a rename on a group whose name is re-applied from the template on every
+                        // launch would be a field that silently reverts, and this form is now the
+                        // Lift tab's own "add a lift" screen rather than a generic group editor.
+                        //
+                        // `name` is still populated in `onAppear`, so the Save button's non-empty
+                        // check keeps passing and the value round-trips unchanged.
+                        if !isFixedGroup {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("NAME")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.white.opacity(0.5))
 
-                            TextField("Group name", text: $name)
-                                .textFieldStyle(.plain)
-                                .font(.body)
-                                .foregroundStyle(.white)
-                                .padding(12)
-                                .background(Color(white: 0.16))
-                                .cornerRadius(10)
+                                TextField("Group name", text: $name)
+                                    .textFieldStyle(.plain)
+                                    .font(.body)
+                                    .foregroundStyle(.white)
+                                    .padding(12)
+                                    .background(Color(white: 0.16))
+                                    .cornerRadius(10)
+                            }
                         }
 
                         // Exercise picker
@@ -363,7 +430,19 @@ struct GroupFormSheet: View {
                                 .map(\.id)
                                 .filter { selectedExerciseIds.contains($0) }
                         }
-                        onSave(trimmed, orderedIds)
+                        // THE FLOOR IS RE-ASSERTED HERE, not just in the row's tap handler.
+                        //
+                        // A locked row renders ticked whether or not its id is actually in
+                        // `selectedExerciseIds` — which is the right thing on screen, but it
+                        // means a Your Lifts record that was already missing a fundamental
+                        // would save still missing it. Prepending in tier order matches what
+                        // `SeedService.restoreFloor` does, so the two cannot disagree about
+                        // where the five belong.
+                        let locked = TrendsCalculator.fundamentalExercises
+                            .map(\.id)
+                            .filter { lockedExerciseIds.contains($0) }
+                        let finalIds = locked + orderedIds.filter { !lockedExerciseIds.contains($0) }
+                        onSave(trimmed, finalIds)
                         dismiss()
                     }
                     .foregroundStyle(Color.appAccent)
@@ -376,16 +455,47 @@ struct GroupFormSheet: View {
         .onAppear {
             if let group = existingGroup {
                 name = group.name
-                selectedExerciseIds = Set(group.exerciseIds)
+                // Union the floor in, so the "EXERCISES (n)" count and the tick state agree
+                // with what will actually be saved.
+                selectedExerciseIds = Set(group.exerciseIds).union(lockedExerciseIds)
             }
         }
     }
 
-    @ViewBuilder
-    private func exerciseRow(_ exercise: Exercise) -> some View {
-        let isSelected = selectedExerciseIds.contains(exercise.id)
+    /// True when this form is editing a group the user may not rename or restructure — Your
+    /// Lifts today. Distinct from `lockedExerciseIds`, which is about CONTENTS: a fixed group's
+    /// membership is still the user's to change, which is the whole purpose of this screen.
+    private var isFixedGroup: Bool {
+        existingGroup?.groupId == ExerciseGroup.yourLiftsId
+    }
 
-        Button {
+    /// The five strength-tier lifts, when this form is editing Your Lifts.
+    ///
+    /// Empty for every other group — a custom group may contain any of them and remove any of
+    /// them freely. The floor belongs to Your Lifts alone, because that is the group the Lift
+    /// tab reads its "STRENGTH TIER LIFTS" row from.
+    private var lockedExerciseIds: Set<UUID> {
+        guard existingGroup?.groupId == ExerciseGroup.yourLiftsId else { return [] }
+        return Set(TrendsCalculator.fundamentalExercises.map(\.id))
+    }
+
+    // NO `@ViewBuilder`. It had one until the locked-row work gave this body an explicit
+    // `return`, which result builders reject. Two `let`s and a single returned expression is a
+    // perfectly ordinary function body, so the attribute is what has to go, not the `return`.
+    private func exerciseRow(_ exercise: Exercise) -> some View {
+        let isLocked = lockedExerciseIds.contains(exercise.id)
+        let isSelected = selectedExerciseIds.contains(exercise.id) || isLocked
+
+        return Button {
+            // THE FIVE ARE A FLOOR, NOT A DEFAULT. Nothing in Your Lifts may drop below them:
+            // the Lift tab's tier row, the strength-tier assessment and the onboarding figure
+            // all assume those five are present, and each would degrade quietly rather than
+            // visibly if they were not.
+            //
+            // Shown ticked and inert rather than hidden, so the floor is legible. A row that
+            // simply vanishes from the list reads as a bug; one that is ticked and will not
+            // untick reads as a rule.
+            guard !isLocked else { return }
             if isSelected {
                 selectedExerciseIds.remove(exercise.id)
             } else {
@@ -396,6 +506,7 @@ struct GroupFormSheet: View {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 20))
                     .foregroundStyle(isSelected ? Color.appAccent : .white.opacity(0.3))
+                    .opacity(isLocked ? 0.55 : 1)
 
                 ExerciseIconView(exercise: exercise, size: 28)
                     .foregroundStyle(.white.opacity(0.7))
@@ -405,6 +516,12 @@ struct GroupFormSheet: View {
                     .foregroundStyle(.white)
 
                 Spacer()
+
+                if isLocked {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.3))
+                }
             }
             .padding(.vertical, 8)
             .padding(.horizontal, 12)
@@ -412,5 +529,6 @@ struct GroupFormSheet: View {
             .cornerRadius(8)
         }
         .buttonStyle(.plain)
+        .accessibilityHint(isLocked ? "Always part of Your Lifts" : "")
     }
 }
