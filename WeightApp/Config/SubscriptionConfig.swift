@@ -178,6 +178,16 @@ enum SubscriptionConfig {
         case bodyMapPreviewExpired = "body_map_preview_expired"
         /// Tapping the Body Map tab's locked state, after the free look has been spent.
         case lockedBodyMap = "locked_body_map"
+        /// Tapping the locked Coverage face of the exercise picker (the Your Lifts "+" sheet).
+        /// Separate from `lockedBodyMap` because it is a different moment — mid-edit, choosing
+        /// lifts — even though the figure behind the lock is the same one.
+        case lockedPickerCoverage = "locked_picker_coverage"
+        /// Opened by the welcome email's CTA — a universal link carrying `open=paywall&src=welcome_email`.
+        /// See `PaywallLinkPresenter`.
+        case welcomeEmail = "welcome_email"
+        /// Any other `open=paywall` universal link, so an untagged link still has a row of its own
+        /// rather than landing in someone else's.
+        case paywallLink = "paywall_link"
     }
 
     /// Carousel page for a feature, by title.

@@ -22,7 +22,34 @@
 import SwiftUI
 
 struct MorePremiumCard: View {
-    /// Opens the paywall. The whole card is the target — the gold pill is a label, not a second
+    /// Which card this is. The bull, the surface and every dimension are shared; only the type
+    /// column differs.
+    ///
+    /// ONE COMPONENT, TWO STATES, because the geometry below took many iterations to get the horns
+    /// breaking the top edge cleanly — a second card copying those numbers would drift the first
+    /// time either was touched. The subscriber's card is this card with different words on it.
+    enum Style {
+        /// Free reader: the paywall's headline and a CTA.
+        case upsell
+        /// Subscriber: membership, and a way into what it includes. No price, no countdown.
+        ///
+        /// QUIETER THAN THE UPSELL, ON PURPOSE. The upsell has to win attention; a membership card
+        /// only has to be recognised — so the light, the rim and the glow behind it are all turned
+        /// down, the type is set smaller, and there is no button, only a line. Closer to a metal
+        /// card in a wallet than to an advert. The bull and every dimension are untouched.
+        case member(since: Date?)
+    }
+
+    private var isMember: Bool {
+        if case .member = style { return true }
+        return false
+    }
+
+    /// Declared before `onTap` so existing `MorePremiumCard { ... }` call sites still read as a
+    /// trailing closure and keep the upsell default.
+    var style: Style = .upsell
+
+    /// Opens the paywall — or, for a member, the benefits page. The whole card is the target — the gold pill is a label, not a second
     /// control, because two tap targets that do the same thing is how a reader learns to distrust
     /// the one they picked.
     let onTap: () -> Void
@@ -155,7 +182,7 @@ struct MorePremiumCard: View {
                 RoundedRectangle(cornerRadius: Self.radius)
                     .fill(Self.fill)
                     .frame(width: width, height: Self.height)
-                    .shadow(color: Self.gold.opacity(0.14), radius: 22)
+                    .shadow(color: Self.gold.opacity(isMember ? 0.05 : 0.14), radius: 22)
 
                 interiorGlow(width: width)
                     .frame(width: width, height: Self.height)
@@ -210,8 +237,8 @@ struct MorePremiumCard: View {
     private func interiorGlow(width: CGFloat) -> some View {
         RadialGradient(
             stops: [
-                .init(color: Self.gold.opacity(0.26), location: 0.0),
-                .init(color: Self.gold.opacity(0.10), location: 0.5),
+                .init(color: Self.gold.opacity(isMember ? 0.13 : 0.26), location: 0.0),
+                .init(color: Self.gold.opacity(isMember ? 0.05 : 0.10), location: 0.5),
                 .init(color: Self.gold.opacity(0.0), location: 1.0),
             ],
             center: UnitPoint(
@@ -229,7 +256,7 @@ struct MorePremiumCard: View {
     /// right the bull's mask stops 1pt inside, so the line stays unbroken there.
     private var border: some View {
         RoundedRectangle(cornerRadius: Self.radius)
-            .strokeBorder(Self.gold.opacity(0.5), lineWidth: 1)
+            .strokeBorder(Self.gold.opacity(isMember ? 0.28 : 0.5), lineWidth: 1)
             .allowsHitTesting(false)
     }
 
@@ -297,17 +324,10 @@ struct MorePremiumCard: View {
     /// centring produces the specified 15pt above and below without stating either.
     private var textColumn: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let deadline = IntroOfferService.shared.offerState().deadline {
-                countdown(until: deadline)
-                Spacer().frame(height: 6)
-            } else {
-                tagRow
-                Spacer().frame(height: 8)
+            switch style {
+            case .upsell: upsellText
+            case .member(let since): memberText(since: since)
             }
-
-            headline
-            Spacer().frame(height: 8)
-            ctaPill
         }
         .padding(.leading, Self.textInset)
         // RESERVED FOR THE BULL. Without a trailing bound the stack is free to run underneath the
@@ -320,6 +340,69 @@ struct MorePremiumCard: View {
         // plus a little air.
         .padding(.trailing, Self.textTrailingReserve)
         .frame(maxHeight: .infinity, alignment: .center)
+    }
+
+    @ViewBuilder
+    private var upsellText: some View {
+        if let deadline = IntroOfferService.shared.offerState().deadline {
+            countdown(until: deadline)
+            Spacer().frame(height: 6)
+        } else {
+            tagRow
+            Spacer().frame(height: 8)
+        }
+
+        headline
+        Spacer().frame(height: 8)
+        ctaPill
+    }
+
+    /// The subscriber's column: a membership card's lines, not an advert's.
+    ///
+    /// SMALL, TRACKED, AND QUIET — the way a premium card is lettered. The status line, the name at
+    /// a modest size on one line, the year joined in small caps, and a text link where the upsell
+    /// has its button. Tried first at the upsell's own scale ("LIFT THE / BULL" at 40, a gold ghost
+    /// pill): correct, but it shouted, and a member has nothing left to be sold.
+    @ViewBuilder
+    private func memberText(since: Date?) -> some View {
+        HStack(spacing: 7) {
+            Image("LiftTheBullIcon")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 20, height: 14)
+            Text("PREMIUM MEMBER")
+                .font(.system(size: 10, weight: .semibold))
+                .tracking(2.2)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .foregroundStyle(Self.gold.opacity(0.85))
+        .frame(height: 14)
+        Spacer().frame(height: 12)
+
+        Text("LIFT THE BULL")
+            .font(.bebasNeue(size: 30))
+            .tracking(0.8)
+            .foregroundStyle(.white.opacity(0.94))
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+
+        if let since {
+            Text("SINCE \(since.formatted(.dateTime.year()))")
+                .font(.system(size: 10, weight: .medium))
+                .tracking(1.8)
+                .foregroundStyle(.white.opacity(0.4))
+                .padding(.top, 2)
+        }
+        Spacer().frame(height: 16)
+
+        HStack(spacing: 4) {
+            Text("Your benefits")
+                .font(.system(size: 13, weight: .medium))
+            Image(systemName: "chevron.right")
+                .font(.system(size: 9, weight: .bold))
+        }
+        .foregroundStyle(Self.gold.opacity(0.8))
     }
 
     /// Horizontal space kept clear for the figure, measured from the card's trailing edge.

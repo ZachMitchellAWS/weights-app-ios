@@ -18,6 +18,8 @@ enum MoreDestination: Hashable {
     /// of the Analytics tab. Promoted to an entry of its own: it is a destination people look for
     /// by name, not a mode of the analytics feed.
     case history
+    /// What a subscriber has — opened from the member card at the top of the tab.
+    case premium
 }
 
 struct MoreView: View {
@@ -86,6 +88,8 @@ struct MoreView: View {
     @State private var showBodyMapPaywall = false
     @State private var showLegacyWelcomePreview = false
     @State private var showFigureCapture = false
+    /// The paywall's figure states, full screen — see `BodyMapFigureCapture`.
+    @State private var figureCaptureState: BodyMapFigureCaptureState?
     @State private var showGapViewports = false
     /// Which retired onboarding step is being previewed, if any. `Identifiable`, so the sheet
     /// rebuilds when the selection changes rather than reusing the first one opened.
@@ -283,6 +287,8 @@ struct MoreView: View {
                             selectedTab: $selectedTab,
                             weightUnit: userProperties.preferredWeightUnit
                         )
+                    case .premium:
+                        PremiumMembershipView(memberSince: premiumMemberSince(entitlementRecords))
                     }
                 }
         }
@@ -299,47 +305,13 @@ struct MoreView: View {
                 // Branding Header
                 Section {
                     if isPremium {
-                        // THE SUBSCRIBER'S VERSION IS UNCHANGED. `MorePremiumCard` sells
-                        // something they already have; this keeps the badge-and-name row they
-                        // have always seen. It is also not a button — there is nothing to open.
-                        HStack(spacing: 16) {
-                            Image("LiftTheBullIcon")
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 60, height: 60)
-                                .foregroundStyle(Color.appLogoColor)
-
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Premium")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .textCase(.uppercase)
-                                    .tracking(2)
-                                    .foregroundStyle(Color.appAccent)
-                                    .padding(.horizontal, 16)
-                                    .padding(.vertical, 4)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 6)
-                                            .strokeBorder(Color.appAccent, lineWidth: 1)
-                                    )
-
-                                Text("Lift the Bull")
-                                    .font(.bebasNeue(size: 28))
-                                    .foregroundStyle(.white)
-                            }
-
-                            Spacer()
+                        // THE SAME CARD, MEMBER STYLE. Bull, horns and every dimension are the free
+                        // card's; only the words change, and it opens the benefits page rather than
+                        // the paywall. Insets match the free card's for the same reason — see below.
+                        MorePremiumCard(style: .member(since: premiumMemberSince(entitlementRecords))) {
+                            navigationPath.append(MoreDestination.premium)
                         }
-                        .padding(.vertical, 12)
-                        .padding(.horizontal, 16)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12)
-                                .fill(Color(white: 0.12))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12)
-                                .strokeBorder(Color.appLogoColor.opacity(0.5), lineWidth: 1.5)
-                        )
-                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 0))
                         .listRowBackground(Color.clear)
                     } else {
                         MorePremiumCard { showUpsellPreview = true }
@@ -877,6 +849,15 @@ struct MoreView: View {
                     Color.clear
                         .contentShape(Rectangle())
                         .onTapGesture { showFigureCapture = false }
+                }
+                .statusBarHidden()
+            }
+            .fullScreenCover(item: $figureCaptureState) { state in
+                ZStack {
+                    BodyMapFigureCapture(state: state)
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { figureCaptureState = nil }
                 }
                 .statusBarHidden()
             }
@@ -1463,6 +1444,21 @@ struct MoreView: View {
                                 }
                             }
 
+                            // Reproduces the production account's five Intermediate e1RMs so the
+                            // Lift-tab wrap can be seen on a staging build — see
+                            // `populateTierWrapRepro`.
+                            Button {
+                                populateTierWrapRepro()
+                            } label: {
+                                HStack {
+                                    Text("Tier Wrap Repro (456.5 deadlift)")
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "text.badge.xmark")
+                                        .foregroundStyle(Color.appAccent)
+                                }
+                            }
+
                             // Hands the Body Map's one free look back. Install-scoped by design
                             // (see `BodyMapAccess`), so without this the only way to see the
                             // preview a second time is to delete the app.
@@ -1506,6 +1502,32 @@ struct MoreView: View {
                             } label: {
                                 HStack {
                                     Text("Figure — Capture (no chrome)")
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "camera.viewfinder")
+                                        .foregroundStyle(Color.appAccent)
+                                }
+                            }
+
+                            // The paywall's two figure states, the same way: full screen, no
+                            // labels, tap to dismiss. See `BodyMapFigureCapture`.
+                            Button {
+                                figureCaptureState = .coverage
+                            } label: {
+                                HStack {
+                                    Text("Figure — Five-Lift Coverage")
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "camera.viewfinder")
+                                        .foregroundStyle(Color.appAccent)
+                                }
+                            }
+
+                            Button {
+                                figureCaptureState = .trained
+                            } label: {
+                                HStack {
+                                    Text("Figure — Trained (paywall session)")
                                         .foregroundStyle(.primary)
                                     Spacer()
                                     Image(systemName: "camera.viewfinder")
@@ -2306,6 +2328,56 @@ struct MoreView: View {
 
         try? modelContext.save()
         showCopiedToast("Screenshot data populated")
+    }
+
+    /// Reproduces the production account's Lift-tab numbers, for the e1RM text-wrap bug.
+    ///
+    /// NOT A COPY OF THE ACCOUNT, and deliberately not. That account holds 1,644 sets and 1,440
+    /// live e1RM rows; none of it matters to a text-wrap bug. What the widget renders is
+    /// `currentE1RMLocalCache` and the tier that resolves from it, so one set and one e1RM row per
+    /// fundamental is the whole repro.
+    ///
+    /// VALUES READ FROM PRODUCTION on 2026-12-09 for the `b8eb5889` account, filtered to
+    /// `deleted != true`. That filter is the difference between a faithful repro and nonsense: the
+    /// unfiltered table still holds soft-deleted rows up to 1013lb, and reading it raw reports a
+    /// 533lb deadlift instead of the 456.5 the app actually shows.
+    ///
+    /// ALL FIVE ARE INTERMEDIATE at 235lb — checked against `StrengthTierData.thresholds`, from 59%
+    /// through the band (Deadlifts) to 97% (Barbell Rows). So the tier WORD is constant across the
+    /// five, which already rules it out as the sole cause: on-device, Deadlifts and Bench Press wrap
+    /// while Squats, Barbell Rows and Overhead Press do not.
+    private func populateTierWrapRepro() {
+        let props = userProperties
+        props.bodyweight = 235
+        props.biologicalSex = "male"
+
+        // EXACT, NOT ROUNDED. The digit count and the decimal are the thing under test, so a
+        // tidied-up 456 or 457 would be a different bug report.
+        let targets: [(name: String, e1rm: Double)] = [
+            ("Deadlifts",      456.50),
+            ("Squats",         379.17),
+            ("Bench Press",    306.00),
+            ("Overhead Press", 176.55),
+            ("Barbell Rows",   233.33),
+        ]
+
+        // Three days back, so every lift sits at the same point on the recency ramp and no lift
+        // reads as Worked — one fewer difference between the five while comparing their layout.
+        let date = Calendar.current.date(byAdding: .day, value: -3, to: Date()) ?? Date()
+
+        for target in targets {
+            guard let exercise = exercises.first(where: { $0.name == target.name }) else { continue }
+            write(exercise: exercise, e1rm: target.e1rm, at: date, reps: 3)
+
+            // ASSIGNED, NOT MAXED — the one place this departs from `write`. `write` keeps a running
+            // max, which is right for a generator building a history; here it would let whatever the
+            // signed-in account already had win and silently produce a different number than the one
+            // being reproduced.
+            exercise.currentE1RMLocalCache = target.e1rm
+        }
+
+        try? modelContext.save()
+        showCopiedToast("Tier wrap repro populated")
     }
 
     /// One set and its running-max e1RM row, at a given date.

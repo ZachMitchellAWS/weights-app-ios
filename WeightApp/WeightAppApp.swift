@@ -37,6 +37,7 @@ struct WeightAppApp: App {
     /// the unlock is detected inside `CheckInView`, but the user may well have navigated away
     /// in the intervening seconds.
     @ObservedObject private var tierUnlockUpsell = TierUnlockUpsellPresenter.shared
+    @ObservedObject private var paywallLink = PaywallLinkPresenter.shared
     @State private var transactionListenerTask: Task<Void, Error>?
 
     let modelContainer: ModelContainer
@@ -118,6 +119,35 @@ struct WeightAppApp: App {
             SentrySDK.setUser(sentryUser)
             AmplitudeService.shared.identify(userId: userId)
         }
+    }
+
+    /// Settles a pending paywall link once the app can show it: after the splash, the request is
+    /// honoured if the user is signed in, past onboarding and not premium, and dropped otherwise.
+    /// See `PaywallLinkPresenter` for why it is dropped rather than held.
+    ///
+    /// WAITS FOR `.active` AS WELL AS THE SPLASH. A link tapped in Mail with the app already running
+    /// arrives while the scene is still coming back to the foreground, and a full-screen cover
+    /// raised in that window can be silently dropped. The short delay after `.active` is margin for
+    /// the same reason. The `.active` handler below calls this again, so nothing is lost by waiting.
+    private func resolvePaywallLinkIfReady() {
+        guard !showSplash, scenePhase == .active else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            paywallLink.resolve(
+                signedIn: authViewModel.isAuthenticated,
+                pastOnboarding: !authViewModel.showPostAuthFlow,
+                premium: isPremiumNow()
+            )
+        }
+    }
+
+    /// The same premium test every gated surface uses, overrides included — read from the store
+    /// directly because the app root has no `@Query`.
+    private func isPremiumNow() -> Bool {
+        if FreeOverride.isEnabled { return false }
+        if PremiumOverride.isEnabled { return true }
+        let grants = (try? modelContainer.mainContext.fetch(FetchDescriptor<EntitlementGrant>())) ?? []
+        return EntitlementGrant.isPremium(grants)
     }
 
     var body: some Scene {
@@ -318,6 +348,13 @@ struct WeightAppApp: App {
                 // reason for it to show a different DESIGN from the paywall a tap would open.
                 PremiumPaywall(source: .tierUnlock) { _ in
                     tierUnlockUpsell.dismiss()
+                }
+            }
+            // A universal link that asked for the paywall — see `PaywallLinkPresenter`. Same
+            // placement as the cover above, for the same reason: it has to sit over every tab.
+            .fullScreenCover(isPresented: $paywallLink.isPresented) {
+                PremiumPaywall(source: paywallLink.source) { _ in
+                    paywallLink.dismiss()
                 }
             }
             .onAppear {
@@ -540,6 +577,8 @@ struct WeightAppApp: App {
             }
             .onChange(of: scenePhase) { _, newPhase in
                 guard newPhase == .active else { return }
+                // A link that arrived while the app was still coming to the foreground.
+                resolvePaywallLinkIfReady()
 
                 // WARM THE STOREKIT PRODUCT CACHE, and it is an analytics fix as much as a
                 // latency one.
@@ -596,9 +635,21 @@ struct WeightAppApp: App {
                 Task { await SyncService.shared.syncDeviceMetadataIfNeeded() }
             }
             .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
-                // Universal link opened the app
-                // TODO: Parse activity.webpageURL for deep link routing in the future
+                // Universal link opened the app. Only `/app?open=paywall` does anything; a bare
+                // `/app` just opens the app, as it always has.
+                guard let url = activity.webpageURL else { return }
+                paywallLink.handle(url)
+                resolvePaywallLinkIfReady()
             }
+            // SwiftUI can hand the same universal link here instead of (or as well as) the
+            // activity above; the presenter de-duplicates.
+            .onOpenURL { url in
+                paywallLink.handle(url)
+                resolvePaywallLinkIfReady()
+            }
+            // A cold launch delivers the link while the splash is still up; this is the moment the
+            // app can actually show something.
+            .onChange(of: showSplash) { _, _ in resolvePaywallLinkIfReady() }
         }
         .modelContainer(modelContainer)
     }

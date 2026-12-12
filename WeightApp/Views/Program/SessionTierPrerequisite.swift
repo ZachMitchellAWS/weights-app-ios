@@ -28,15 +28,17 @@ struct SessionTierPrerequisite: View {
     /// One flag per fundamental, in `TrendsCalculator.fundamentalExercises` order.
     let loggedFlags: [Bool]
 
-    @State private var shimmer = false
+    @State private var glow = false
 
     private var loggedCount: Int { loggedFlags.filter { $0 }.count }
     private var remaining: Int { loggedFlags.count - loggedCount }
 
     var body: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 22) {
             hero
-            SessionSampleCard()
+            // Same showcase as the locked tab: full-colour tiles, sitting in gold light.
+            SessionSampleCard(saturated: true)
+                .sessionShowcaseGlow(glow)
 
             // Carries the real count, the five icons, and the tap through to the Lift
             // tab. `widget` is what separates this surface from the two Strength-tab
@@ -53,35 +55,29 @@ struct SessionTierPrerequisite: View {
                 unlockVerb: "need"
             )
         }
+        .onAppear { glow = true }
     }
 
     // MARK: - Hero
 
+    /// DRESSED TO MATCH `SessionPremiumPlaceholder`, 2026-12-10 — same eyebrow, same light, same
+    /// Bebas two-line headline. The pulsing sparkle circle it had is gone with that screen's; the
+    /// eyebrow carries the sparkle now. Copy is unchanged: "Smart Sessions start where you do"
+    /// becomes the eyebrow plus "START WHERE / YOU DO.".
     private var hero: some View {
-        VStack(spacing: 10) {
-            ZStack {
-                Circle()
-                    .fill(Color.appAccent.opacity(0.10))
-                    .frame(width: 64, height: 64)
-                    .scaleEffect(shimmer ? 1.06 : 0.96)
+        VStack(spacing: 12) {
+            SmartSessionsEyebrow()
 
-                Image(systemName: "sparkles")
-                    .font(.system(size: 26, weight: .semibold))
+            VStack(spacing: 0) {
+                Text("START WHERE")
+                    .foregroundStyle(.white)
+                Text("YOU DO.")
                     .foregroundStyle(Color.appAccent)
             }
-            // Scoped to `shimmer` with `.animation(_:value:)` rather than started inside a
-            // bare `withAnimation`. That form applies the repeating animation to the whole
-            // transaction, so anything else changing in the same frame inherits it — and on
-            // this screen the hierarchy IS changing, because `canTrustTierState` flips as
-            // sync lands and swaps the top-level branch underneath us. The symptom was a
-            // ghosted second copy of the card, offset and pulsing forever.
-            .animation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true), value: shimmer)
-            .onAppear { shimmer = true }
-
-            Text("Smart Sessions start where you do.")
-                .font(.title2.weight(.bold))
-                .foregroundStyle(.white)
-                .multilineTextAlignment(.center)
+            .font(.bebasNeue(size: 46))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Smart Sessions start where you do.")
+            .accessibilityAddTraits(.isHeader)
 
             // States the dependency plainly instead of apologising for a lock. The count
             // itself lives in the footer below, so this says WHY rather than repeating
@@ -94,8 +90,8 @@ struct SessionTierPrerequisite: View {
                 Text("To pick your lifts and how hard to push them,")
                 Text("we need a starting point for each one.")
             }
-            .font(.footnote)
-            .foregroundStyle(.white.opacity(0.55))
+            .font(.system(size: 14))
+            .foregroundStyle(.white.opacity(0.62))
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 8)
@@ -110,5 +106,8 @@ struct SessionTierPrerequisite: View {
                     .padding(.top, 2)
             }
         }
+        .padding(.top, 8)
+        .frame(maxWidth: .infinity)
+        .sessionHeroLight()
     }
 }

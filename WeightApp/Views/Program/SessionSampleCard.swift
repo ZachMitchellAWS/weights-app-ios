@@ -19,6 +19,11 @@
 import SwiftUI
 
 struct SessionSampleCard: View {
+    /// Draw the effort tiles in full colour rather than as unlogged outlines. Off by default, so
+    /// `SessionTierPrerequisite` is unchanged; the locked tab turns it on because the sample there
+    /// is a showcase, and at the unlogged treatment the effort palette barely reads.
+    var saturated: Bool = false
+
     /// Frozen so the sample never implies it was generated for this user.
     private let sample = ProgramMockData.defaultPlan
 
@@ -64,7 +69,7 @@ struct SessionSampleCard: View {
 
                             Spacer(minLength: 6)
 
-                            PlanTile(item: item)
+                            PlanTile(item: item, saturated: saturated)
                         }
 
                         // The reasoning is the product. Hiding it here would leave the

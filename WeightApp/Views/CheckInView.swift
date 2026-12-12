@@ -134,13 +134,12 @@ struct CheckInView: View {
     /// have to be re-enabled by anyone who wanted it, which is most of the reason they would stop.
     @AppStorage("liftTrayShowsRecency") private var showsRecencyTint = false
 
-    /// Whether the Your Lifts tray has revealed its wrap block.
+    /// How much of the Your Lifts tray is showing. See `LiftsTrayHeight`.
     ///
-    /// COLLAPSED IS THE ORIGINAL SHAPE: the figure and a three-wide grid beside it, nothing below.
-    /// Expanding adds the six-wide rows under the figure for whatever did not fit. The chevron only
-    /// appears when there is something to reveal, which with nine side cells means more than eight
-    /// lifts.
-    @State private var isYourLiftsExpanded = false
+    /// THE STORED CHOICE, NOT NECESSARILY WHAT IS DRAWN. Read `effectiveLiftsTrayHeight` for that:
+    /// a remembered `.expanded` is shown as `.default` while there is nothing beyond two rows to
+    /// reveal. Restored from `LiftsTrayHeight.persisted` on appear.
+    @State private var liftsTrayHeight: LiftsTrayHeight = .default
 
     /// Facing angle for the focused panel's figure, front (0) or back (180). Independent of the
     /// Body tab's — the two figures are different instances answering different questions, and a
@@ -1436,6 +1435,9 @@ struct CheckInView: View {
             recentSetCounts = counts
         }
         .onAppear {
+            // Your Lifts tray: the last height the user chose, `.default` if they never chose.
+            liftsTrayHeight = LiftsTrayHeight.persisted ?? .default
+
             // PROGRAM SESSION (prototype): land on the session's first lift. Consumed
             // here as well as in the onChange below because a session can start while
             // this view does not yet exist — the user may open the app straight onto
@@ -1666,7 +1668,11 @@ struct CheckInView: View {
             .presentationContentInteraction(.scrolls)
             .presentationDragIndicator(.visible)
         }
-        .sheet(isPresented: $showYourLiftsEditor) {
+        // A FULL-SCREEN COVER, NOT A SHEET. The picker cannot be swiped away — both of its panes
+        // scroll, and a flick at the top of either one kept closing it mid-edit — and a card with
+        // a grabber promises exactly the gesture that is being withheld. A cover has no grabber and
+        // no peek of the screen behind, so Done reads as the way out because it is the only one.
+        .fullScreenCover(isPresented: $showYourLiftsEditor) {
             // The SAME form the Hub's Groups tab used to present, handed the Your Lifts group —
             // so the locked fundamentals, the save-time floor restore and the ordering all come
             // from one implementation rather than a second one written for this entry point.
@@ -1698,8 +1704,6 @@ struct CheckInView: View {
                     ),
                     lockedIds: Set(TrendsCalculator.fundamentalExercises.map(\.id))
                 )
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
             }
         }
         .sheet(isPresented: $showWeightPicker) {
@@ -2586,14 +2590,14 @@ struct CheckInView: View {
     private var yourLiftsTray: some View {
         VStack(spacing: 0) {
             yourLiftsTrayContent
-            yourLiftsExpandRow
+            yourLiftsHeightControl
         }
         .background(Color(white: 0.12), in: RoundedRectangle(cornerRadius: 14))
         .overlay(
             RoundedRectangle(cornerRadius: 14)
                 .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
         )
-        // Keeps the footer's hairline inside the card's rounded corners.
+        // Keeps the grid inside the card's rounded corners while the height animates.
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
@@ -2633,13 +2637,40 @@ struct CheckInView: View {
         }
         .padding(.horizontal, 14)
         .padding(.top, 14)
-        // The footer supplies its own room when it is there.
-        .padding(.bottom, yourLiftsCanExpand ? 8 : 14)
+        // The footer supplies its own room, and it is always there now — `.compact` has to be
+        // reachable even when there is nothing beyond two rows.
+        .padding(.bottom, 4)
     }
 
     @ViewBuilder
     private var yourLiftsGrid: some View {
-        if yourLiftsCanExpand && !isYourLiftsExpanded {
+        if effectiveLiftsTrayHeight == .compact {
+            // One row showing; the add button only when there is a scroll to reach it in. For the
+            // Your Lifts and Strength Tier groups that row is exactly the five fundamentals (see `yourLiftsTierRows`), so the caption above
+            // it still tells the truth.
+            if yourLiftsCells.count > yourLiftsColumns {
+                // More than one row of lifts: the same scrolling window `.default` uses, one row
+                // tall. The add button is IN the grid at the bottom-right — where the unscrolled
+                // layout puts it — rather than pinned over the window as `.default` does: pinned,
+                // it would sit on a tier lift in the only visible row. So it is reached by
+                // scrolling, and no clearance padding is needed.
+                ScrollView(.vertical) {
+                    yourLiftsRows(
+                        yourLiftsCells,
+                        rows: yourLiftsRowsNeeded,
+                        addButtonCell: yourLiftsRowsNeeded * yourLiftsColumns - 1
+                    )
+                }
+                .frame(height: yourLiftsWindowHeight(rows: 1))
+                .scrollIndicators(.hidden)
+            } else {
+                yourLiftsRows(
+                    yourLiftsCells,
+                    rows: 1,
+                    addButtonCell: nil
+                )
+            }
+        } else if yourLiftsCanExpand && effectiveLiftsTrayHeight == .default {
             // Collapsed with more than fits: scroll, and pin the add button to the bottom-right so
             // it stays reachable without scrolling to the end.
             ScrollView(.vertical) {
@@ -2700,10 +2731,31 @@ struct CheckInView: View {
         )
     }
 
-    /// Whether anything is out of view at rest — i.e. whether the scroll and the chevron are
-    /// needed. With five columns and two visible rows that is more than four accessories.
+    /// Whether anything is out of view at `.default` — i.e. whether the scroll is needed and
+    /// whether `.expanded` means anything. With five columns and two visible rows that is more than
+    /// four accessories.
+    ///
+    /// GATES `.expanded` ONLY, never the control. `.compact` must stay reachable for exactly the
+    /// user this is false for: the one who keeps only the five fundamentals.
     private var yourLiftsCanExpand: Bool {
         yourLiftsRowsNeeded > yourLiftsVisibleRows
+    }
+
+    /// The height actually drawn. A remembered `.expanded` reads as `.default` while there is
+    /// nothing beyond two rows — the two would render identically anyway, and treating them as
+    /// one keeps the down chevron from offering a step that changes nothing.
+    private var effectiveLiftsTrayHeight: LiftsTrayHeight {
+        liftsTrayHeight == .expanded && !yourLiftsCanExpand ? .default : liftsTrayHeight
+    }
+
+    /// The next state down, or nil when down is at its limit. `.expanded` is only on offer when
+    /// `yourLiftsCanExpand`; `.default` is always reachable from `.compact`.
+    private var yourLiftsTallerHeight: LiftsTrayHeight? {
+        switch effectiveLiftsTrayHeight {
+        case .compact: return .default
+        case .default: return yourLiftsCanExpand ? .expanded : nil
+        case .expanded: return nil
+        }
     }
 
     /// Rows the strength-tier lifts occupy, or nil when there is no honest tier section.
@@ -2748,8 +2800,14 @@ struct CheckInView: View {
     /// anything added to the content without being added to this number pushes the last row half
     /// out of view — which reads as a clipping bug rather than as a window.
     private var yourLiftsCollapsedHeight: CGFloat {
-        var height = yourLiftsCellHeight * CGFloat(yourLiftsVisibleRows)
-            + yourLiftsRowSpacing * CGFloat(yourLiftsVisibleRows - 1)
+        yourLiftsWindowHeight(rows: yourLiftsVisibleRows)
+    }
+
+    /// Height of a scrolling window `rows` tall — two for `.default`, one for `.compact`. The same
+    /// payment rule as `yourLiftsCollapsedHeight` applies.
+    private func yourLiftsWindowHeight(rows visibleRows: Int) -> CGFloat {
+        var height = yourLiftsCellHeight * CGFloat(visibleRows)
+            + yourLiftsRowSpacing * CGFloat(visibleRows - 1)
 
         guard let tierRows = yourLiftsTierRows else { return height }
 
@@ -2758,7 +2816,7 @@ struct CheckInView: View {
 
         // The rule, when it falls between two visible rows. Nothing else sits between them now
         // that the second caption is gone — which is the height the widget gets back.
-        if tierRows < yourLiftsVisibleRows {
+        if tierRows < visibleRows {
             height += yourLiftsRowSpacing + 1
         }
         return height
@@ -2980,45 +3038,85 @@ struct CheckInView: View {
         .accessibilityValue(showsRecencyTint ? "on" : "off")
     }
 
-    /// The expand control: a thin full-width row at the foot of the card.
+    /// The height control: a pair of chevrons centred in a footer row, each stepping one state.
     ///
-    /// THE WHOLE ROW IS THE BUTTON, which is why it needs no capsule. A bare chevron was illegible
-    /// as a control because it had no edges; a capsule gave it edges but made it a third pill
-    /// competing with other controls. A full-width row is unmistakably pressable for the same
-    /// reason a table row is, and the hairline above it says "footer" rather than "another element
-    /// in the stack".
+    /// AT THE FOOT, NOT IN THE HEADER. The header has no room to spare — the title already yields
+    /// to the recency toggle on the narrowest phone — and the foot is where the single expand
+    /// chevron always lived, so the control did not move, it gained a second arrow.
     ///
-    /// Sits OUTSIDE the content's padding so its hairline runs edge to edge and the whole card
-    /// width is tappable.
+    /// ALWAYS SHOWN, unlike the old single chevron, which only appeared once there was more than
+    /// two rows to reveal. `.compact` is for the user with the fewest lifts, so the control cannot
+    /// wait for them to have more.
+    ///
+    /// ONE CHEVRON OR TWO, by how many states there are. With nothing beyond two rows there are
+    /// only two states, and a pair with one arrow always dimmed is a control explaining that it
+    /// mostly does not work — so it is a single chevron that toggles, rotated like the original.
+    /// With a third state, a pair, each dimming at its limit rather than disappearing so the pair
+    /// never shifts.
+    ///
+    /// Sits OUTSIDE the content's padding, like the row it replaced.
     @ViewBuilder
-    private var yourLiftsExpandRow: some View {
-        if yourLiftsCanExpand {
-            Button {
-                hapticFeedback.impactOccurred()
-                withAnimation(.easeInOut(duration: 0.26)) {
-                    isYourLiftsExpanded.toggle()
+    private var yourLiftsHeightControl: some View {
+        Group {
+            if yourLiftsCanExpand {
+                HStack(spacing: 8) {
+                    yourLiftsHeightStep(
+                        systemName: "chevron.up",
+                        to: effectiveLiftsTrayHeight.shorter,
+                        label: "Show fewer lifts"
+                    )
+                    yourLiftsHeightStep(
+                        systemName: "chevron.down",
+                        to: yourLiftsTallerHeight,
+                        label: "Show more lifts"
+                    )
                 }
-            } label: {
-                // NO HAIRLINE. It was there to say "footer" rather than "another element in the
-                // stack" — but the chevron is the last thing on the card and the card's own edge
-                // already ends it, so the line was dividing the content from nothing.
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.45))
-                    // Rotated rather than swapped for `chevron.up`, so the glyph turns instead of
-                    // cutting.
-                    .rotationEffect(.degrees(isYourLiftsExpanded ? 180 : 0))
-                    .frame(maxWidth: .infinity)
-                    // 20 for the glyph, then 6 of card beneath it — enough that the chevron is not
-                    // centred in the last thing on the card, not enough to read as a gap. Both are
-                    // inside the hit area, so the target is still the full 26pt row.
-                    .frame(height: 20)
-                    .padding(.bottom, 6)
-                    .contentShape(Rectangle())
+            } else {
+                let isCompact = effectiveLiftsTrayHeight == .compact
+                yourLiftsHeightStep(
+                    systemName: "chevron.down",
+                    to: isCompact ? .default : .compact,
+                    label: isCompact ? "Show more lifts" : "Show fewer lifts",
+                    // Points down to open, up to close. Rotated rather than swapped, so the
+                    // glyph turns instead of cutting.
+                    rotation: isCompact ? 0 : 180
+                )
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isYourLiftsExpanded ? "Collapse your lifts" : "Show all your lifts")
         }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityValue(effectiveLiftsTrayHeight.rawValue)
+    }
+
+    /// One chevron. `target` nil means this direction is at its limit.
+    private func yourLiftsHeightStep(
+        systemName: String,
+        to target: LiftsTrayHeight?,
+        label: String,
+        rotation: Double = 0
+    ) -> some View {
+        Button {
+            guard let target else { return }
+            hapticFeedback.impactOccurred()
+            withAnimation(.easeInOut(duration: 0.26)) {
+                liftsTrayHeight = target
+            }
+            LiftsTrayHeight.persisted = target
+        } label: {
+            Image(systemName: systemName)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(.white.opacity(target == nil ? 0.15 : 0.45))
+                .rotationEffect(.degrees(rotation))
+                // 44 wide for the thumb. 18 for the glyph, then 4 of card beneath it — tighter
+                // than the original single chevron's 20 + 6, with the content's bottom padding
+                // trimmed to match, so the larger glyph costs less height than the old row did.
+                .frame(width: 44, height: 18)
+                .padding(.bottom, 4)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(target == nil)
+        .accessibilityLabel(label)
     }
 
     /// The tray's order: whatever the user last dragged it into, defaulting to the five
@@ -3865,6 +3963,24 @@ struct CheckInView: View {
                     Text(e1rm > 0 ? "\(Int(unit.fromLbs(e1rm)))" : "–\u{200A}–")
                         .font(.system(size: 42, weight: .bold, design: .rounded))
                         .foregroundStyle(e1rm > 0 ? .white : .white.opacity(0.3))
+                        // THE HERO NUMBER MUST NOT WRAP, and before this it was the only thing in
+                        // the row that could. The tier word carries `lineLimit(1)` plus a shrink
+                        // factor, so it defends itself and wins the width negotiation; the number
+                        // had neither and absorbed the whole overflow — on an iPhone 15 Pro it
+                        // broke "456" into "45" over "6".
+                        //
+                        // MEASURED, not guessed. The right column is ~216pt and everything else in
+                        // the row costs a fixed 135.8 (6 + unit 27.1 + 6 + spacer 4 +
+                        // INTERMEDIATE 92.7), leaving the number ~80. At 42pt bold rounded "306" is
+                        // 81.98pt and "456" is 81.55 — the only two of the five fundamentals that
+                        // exceed it. "379" (78.66), "233" (79.32) and "176" (71.98) fit, which is
+                        // why only two lifts showed the bug. Digit glyphs are NOT equal width, so
+                        // this tracks rendered width and not digit count.
+                        //
+                        // `fixedSize` HORIZONTAL ONLY. Vertical must stay flexible or the row's
+                        // height stops adapting to the text.
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
 
                     // CENTRED, not baseline-aligned. Aligned by baseline the second line falls
                     // below the digits and drags the row's height with it; centred, both lines sit

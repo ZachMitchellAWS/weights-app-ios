@@ -160,8 +160,10 @@ struct ProgramMockView: View {
     private let surface = Color(white: 0.14)
 
     /// Primary-CTA gradient stops, bracketing `Color.appAccent`.
-    private static let ctaTop = Color(red: 0xF5/255, green: 0xCE/255, blue: 0x70/255)      // #F5CE70
-    private static let ctaBottom = Color(red: 0xE8/255, green: 0xB8/255, blue: 0x4A/255)   // #E8B84A
+    /// Not private: the locked-tab placeholder uses the same gradient for its CTA, so the button
+    /// that sells Sessions and the buttons inside Sessions are one object.
+    static let ctaTop = Color(red: 0xF5/255, green: 0xCE/255, blue: 0x70/255)      // #F5CE70
+    static let ctaBottom = Color(red: 0xE8/255, green: 0xB8/255, blue: 0x4A/255)   // #E8B84A
 
     var body: some View {
         ScrollView {
