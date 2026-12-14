@@ -44,11 +44,13 @@
 //  THE VARIANT STRING IS `body_map_v1_*`, so its rows never pool with `intro_offer_v1_*`.
 //
 import SwiftUI
+import Observation
 import SwiftData
 import StoreKit
 import Sentry
 // The 3D figure. This screen is the first thing outside the Body tab and onboarding to draw it.
 import BullMuscleMap
+import UIKit.UIGestureRecognizerSubclass
 
 struct BodyMapPaywallView: View {
     /// Which carousel page to open on. Index into `SubscriptionConfig.premiumFeatures`, so a
@@ -91,12 +93,18 @@ struct BodyMapPaywallView: View {
     @StateObject private var purchaseService = PurchaseService.shared
     @State private var selectedPlan: Plan = .yearly
     @State private var isProcessing = false
+    /// True once the App Store's payment sheet has actually appeared for the purchase in progress.
+    /// See `closeButton`.
+    @State private var paymentSheetShown = false
+    @Environment(\.scenePhase) private var scenePhase
     @State private var errorMessage: String?
     /// Sections that have already reported `Upsell Section Viewed`. Per presentation, so
     /// scrolling back up does not re-fire one.
     @State private var viewedSections: Set<BMSection> = []
     /// Furthest point reached, 0-100. Reported on dismiss and on a completed purchase.
-    @State private var maxScrollDepth: Int = 0
+    /// Lives in `scrollOffset` (2026-12-11): as its own `@State` each new percent re-ran the whole
+    /// body during a scroll, and nothing on screen shows it.
+    private var maxScrollDepth: Int { scrollOffset.maxDepth }
     @State private var safariURL: URL?
 
     // Entrance stagger. Carried over from `LegacyUpsellView`, minus the two stages that animated
@@ -189,8 +197,16 @@ struct BodyMapPaywallView: View {
     /// setting both to 0.
     /// Drives the scroll hint's nudge. Flipped once, on the close control's delay.
     @State private var hintBob = false
-    /// Live scroll offset, used only to fade the hint out — see `scrollHintScrollFade`.
-    @State private var scrollY: CGFloat = 0
+    /// Live scroll offset, used only to fade the hint out — see `BMScrollHintFade`.
+    ///
+    /// IN AN OBSERVABLE BOX, NOT A PLAIN `@State` (2026-12-11). As a `CGFloat` state it was
+    /// written every scroll frame and re-ran this entire body each time — a SwiftData fetch of
+    /// Your Lifts, the hero's coverage maps, the 3D figure's update — which is what made the
+    /// scroll jitter. Only `BMScrollHintFade` reads `.y`, so only it redraws.
+    @State private var scrollOffset = BMScrollOffset()
+    /// The hero's panels, built once on appear. Building them in `body` redid the fetch and the
+    /// coverage maps on every pass.
+    @State private var heroBeats: [BMBeat]?
 
     private static let closeDelay: Double = 3.0
     private static let closeFade: Double = 2.0
@@ -405,7 +421,8 @@ struct BodyMapPaywallView: View {
             // fade decides whether it still has anything to say. A hint to scroll is answered the
             // moment the reader scrolls, and one that rides up the page still pointing downward is
             // instructing someone who has already complied.
-            .opacity(closeOpacity * scrollHintScrollFade)
+            .opacity(closeOpacity)
+            .modifier(BMScrollHintFade(offset: scrollOffset, distance: Self.scrollHintFadeDistance))
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -417,10 +434,6 @@ struct BodyMapPaywallView: View {
     /// the top edge intact. Clamped at both ends because `contentOffset.y` goes negative on a
     /// rubber-band pull downward, which would otherwise push the opacity above 1.
     private static let scrollHintFadeDistance: CGFloat = 70
-    private var scrollHintScrollFade: Double {
-        let progress = min(max(scrollY, 0), Self.scrollHintFadeDistance) / Self.scrollHintFadeDistance
-        return Double(1 - progress)
-    }
 
     /// 26 x 10 — a 2.6:1 box, against roughly 1.6:1 for SF's `chevron.down`. See `BMChevronGlyph`.
     private static let scrollHintWidth: CGFloat = 26
@@ -464,7 +477,8 @@ struct BodyMapPaywallView: View {
                 .stroke(
                     // The same mid grey as the "Cancel anytime" line below. At 0.30 it read as
                     // decoration, and this is the one control a reader may be actively hunting for.
-                    Color.white.opacity(0.5),
+                    // 0.38 (2026-12-11), down from 0.5 — a little quieter, still findable.
+                    Color.white.opacity(0.38),
                     style: StrokeStyle(lineWidth: 1.2, lineCap: .round)
                 )
                 .frame(width: 16, height: 16)
@@ -475,7 +489,21 @@ struct BodyMapPaywallView: View {
         // Not tappable while it is still arriving — a control at 10% opacity that already works is
         // worse than one that visibly is not ready.
         .disabled(isProcessing || closeOpacity < 1)
-        .opacity(closeOpacity)
+        // GONE WHILE THE PAYMENT SHEET IS UP (2026-12-11). Not on `isProcessing` alone: the button
+        // spins for a beat before StoreKit's sheet appears, and hiding on the tap took the X away
+        // during that wait. The sheet is a system overlay that makes the scene inactive, so the X
+        // goes when that happens during a purchase, and stays gone until the purchase ends —
+        // through the confirmation after a success (the paywall then closes), or back on cancel or
+        // failure, when `isProcessing` clears.
+        .opacity(paymentSheetShown ? 0 : closeOpacity)
+        .animation(.easeOut(duration: 0.2), value: paymentSheetShown)
+        .accessibilityHidden(paymentSheetShown)
+        .onChange(of: scenePhase) { _, phase in
+            if isProcessing && phase != .active { paymentSheetShown = true }
+        }
+        .onChange(of: isProcessing) { _, processing in
+            if !processing { paymentSheetShown = false }
+        }
         .padding(.leading, 10)
         .padding(.top, 2)
         .accessibilityLabel("Close")
@@ -511,7 +539,8 @@ struct BodyMapPaywallView: View {
                     // corner, as it did, and leaves the screen with it.
                     .overlay(alignment: .topLeading) { closeButton }
 
-                BMHeroShowcase(beats: BMBeat.all(customisedFor: personalLifts))
+                BMHeroShowcase(beats: heroBeats ?? BMBeat.all(customisedFor: personalLifts))
+                    .onAppear { if heroBeats == nil { heroBeats = BMBeat.all(customisedFor: personalLifts) } }
                     .padding(.top, 20)
                     .opacity(sectionOpacity[1])
                     .bmTrack(.hero, seen: markSectionViewed)
@@ -576,10 +605,12 @@ struct BodyMapPaywallView: View {
         // SEPARATE FROM THE DEPTH TRACKER BELOW, which reports a high-water percentage and never
         // comes back down — exactly wrong for a hint that has to reappear if the reader scrolls
         // back to the top. This one is the live offset.
+        // CLAMPED IN THE TRANSFORM, so past 70pt the value stops changing and the action stops
+        // firing — the rest of the scroll costs nothing.
         .onScrollGeometryChange(for: CGFloat.self) { geo in
-            geo.contentOffset.y
+            min(max(geo.contentOffset.y, 0), Self.scrollHintFadeDistance)
         } action: { _, y in
-            scrollY = y
+            scrollOffset.y = y
         }
         .onScrollGeometryChange(for: Double.self) { geo in
             let content = geo.contentSize.height
@@ -588,7 +619,7 @@ struct BodyMapPaywallView: View {
         } action: { _, pct in
             let depth = max(maxScrollDepth, min(100, max(0, Int(pct.rounded()))))
             guard depth != maxScrollDepth else { return }
-            maxScrollDepth = depth
+            scrollOffset.maxDepth = depth
             // Mirrored onto PurchaseService because `purchaseCompleted` is fired from there,
             // after this view may already be gone.
             purchaseService.setActivePaywall(variant: variant, scrollDepth: depth)
@@ -1025,6 +1056,26 @@ enum BMSection: String, CaseIterable {
     case priceAnchor = "price_anchor"
 }
 
+/// The scroll offset the hint fades by, in a box only `BMScrollHintFade` reads.
+@Observable
+private final class BMScrollOffset {
+    var y: CGFloat = 0
+    /// Furthest point reached, 0-100, for analytics. Never read while drawing, so writing it
+    /// redraws nothing.
+    var maxDepth: Int = 0
+}
+
+/// 1 at rest, 0 once the reader has scrolled `distance`. Reads `offset.y` in its own body, so a
+/// scroll frame redraws this modifier and nothing else.
+private struct BMScrollHintFade: ViewModifier {
+    let offset: BMScrollOffset
+    let distance: CGFloat
+
+    func body(content: Content) -> some View {
+        content.opacity(Double(1 - min(max(offset.y, 0), distance) / distance))
+    }
+}
+
 private extension View {
     /// Reports a section the first time at least half of it is inside the scroll viewport.
     ///
@@ -1114,6 +1165,12 @@ private enum BMCopy {
     // No trailing space: the title is two stacked labels now, not one concatenated line, so the
     // word stands alone on its own row.
     static let beatTitleLead = "KNOW"
+    /// PANEL 1 AND 2 BREAK THE "KNOW ___" SHAPE ON PURPOSE (2026-12-10). The run now opens on what
+    /// the five tier lifts build and what they leave out — things you DO, not things you know —
+    /// before the two "Know" panels about timing. Same two-line, white-then-colour construction.
+    static let beatBaseLead = "MASTER"
+    static let beatBase = "YOUR BASE"
+    static let beatGapsLead = "FILL IN"
     static let beatDue = "WHAT\u{2019}S DUE"
     static let beatGaps = "YOUR GAPS"
     /// Pill under the figure. "COVERED" states what the lighting means in general; the
@@ -1318,6 +1375,13 @@ private enum BMSpec {
     static let gold = Color(red: 0xE9/255, green: 0xC4/255, blue: 0x6A/255)
     static let green = Color(red: 0x5C/255, green: 0xC0/255, blue: 0x68/255)
     static let worked = Color(red: 0xE2/255, green: 0x58/255, blue: 0x3A/255)
+    /// What is DUE — rested long enough to train again. Violet, because every other hue on this
+    /// screen already means something: gold is coverage, teal is a gap, red-orange is worked,
+    /// green is progress. Due sits on the "Know what's due" panel BESIDE red (the body shows what
+    /// was worked in red and what is ready in this), so it has to be unmistakably not-red, and
+    /// a cool hue is the clearest opposite of a warm one. Not teal, which is taken by gaps on the
+    /// panel before it — the two are shown seconds apart and must not be confused.
+    static let due = Color(red: 0xA4/255, green: 0x8B/255, blue: 0xFF/255)
     static let inactive = Color(white: 0x5A/255)
     static let keyLabel = Color(white: 0xB4/255)
     static let chipFill = Color(white: 0x1C/255)
@@ -1344,7 +1408,7 @@ private enum BMSpec {
     ]
 }
 
-/// Three states of "Know ___", each a thing the reader currently guesses at.
+/// Three states — base, gaps, due — each a thing the reader currently guesses at.
 ///
 /// SIDEWAYS, STEP AND HOLD. The panel is still for four seconds, then slides out left while the
 /// next slides in. Horizontal because these are three alternatives, not a list — a vertical
@@ -1354,11 +1418,11 @@ private enum BMSpec {
 /// NOTHING ELSE MOVES DURING THE HOLD. The only motion in the right column is the segment filling
 /// at the top, and that is motion the reader is not asked to parse.
 ///
-/// THE LOOP NEEDS ONE DUPLICATE. The row is gaps/due/push/gaps and resets when the fourth is in
+/// THE LOOP NEEDS ONE DUPLICATE. The row is base/gaps/due/base and resets when the fourth is in
 /// the slot; because exactly one panel is visible at a time, nothing beside it has to match, so
 /// unlike the vertical version this needs a single copy rather than two.
 private struct BMHeroShowcase: View {
-    /// The three panels. Passed in rather than read off `BMBeat.all`, because panel 1 may be
+    /// The panels. Passed in rather than read off `BMBeat.all`, because the gaps panel may be
     /// built from the reader's own lifts — see `BMBeat.all(customisedFor:)`.
     let beats: [BMBeat]
 
@@ -1377,20 +1441,27 @@ private struct BMHeroShowcase: View {
         // Seeded from the first panel so the figure is correct on frame one — see above.
         _weights = State(initialValue: beats[0].weights)
         _tint = State(initialValue: UIColor(beats[0].figureTint))
-        _fills = State(initialValue: Array(repeating: 0, count: beats.count))
     }
 
-    /// Fill of EACH segment, held independently.
-    ///
-    /// ONE VALUE PER SEGMENT, NOT ONE SHARED VALUE. This was a single `fill` that
-    /// `progress(for:)` interpreted against `index` — past segments got 1, future ones 0, the
-    /// active one got `fill`. That meant a segment's width could change because `index` moved
-    /// rather than because its own fill moved, and since width is animatable and the index change
-    /// is animated, the completed segment raced 0 -> 1 across the slide every time.
-    ///
-    /// Per-slot values have no such cross-talk: a segment's width changes only when its own entry
-    /// changes, and `index` moving is invisible to the bar.
-    @State private var fills: [CGFloat]
+    /// When the current panel's hold began. Nil while a panel is sliding in — its segment sits
+    /// empty until it lands. See `progress(for:at:)`.
+    @State private var holdStart: Date?
+    /// How long the current hold lasts. Always `hold` now; kept as one value the loop and the bar
+    /// both read, so a per-panel length later is a change here only.
+    @State private var holdLength: Double = BMHeroShowcase.hold
+    /// The current segment's fill, frozen — while a thumb is on the row, and permanently (at 1)
+    /// under Reduce Motion. Overrides `holdStart` while set.
+    @State private var pausedFill: Double?
+    /// The thumb's horizontal travel, added to the row's offset so the panels move with it.
+    @State private var dragOffset: CGFloat = 0
+    /// True from the first frame of a swipe to its release. A drag that began mid-slide never sets
+    /// it, and is ignored end to end.
+    @State private var dragging = false
+    /// True while a panel is sliding. A new drag is refused then: the figure is mid-walk between
+    /// two states, and starting a third from part-way would leave it lit at a blend of all three.
+    @State private var sliding = false
+    /// One panel's width plus the gutter — the distance one step moves the row.
+    @State private var panelStride: CGFloat = 1
     /// Holds the figure back for one beat so the mesh decode is never on screen.
     @State private var ready = false
     @State private var loop: Task<Void, Never>?
@@ -1399,22 +1470,30 @@ private struct BMHeroShowcase: View {
     /// subject — the two are the same number by construction.
     /// 5.5, up from 5.0 — each panel holds 10% longer. The segment bar fills over exactly this,
     /// so the two cannot drift.
-    private static let hold: Double = 5.5
+    /// 5.0 for every panel (2026-12-11). Was 6.0 with a longer first showing of panel 1 (8s, then
+    /// 7s); the longer first hold was dropped.
+    private static let hold: Double = 5.0
     /// 0.70 — 0.45 originally, then +25% twice. A panel crossing the full width of the column is
     /// a long way to travel, and at under half a second the eye registered a cut rather than a
     /// move.
     private static let slide: Double = 0.70
     private static let steps = 20
 
-    // 32 + 3 + 28 + 215 = 278, just under the bull's 300, which now sets the hero's height — the panel now
+    // 14 + 3 + 28 + 215 = 260 (was 32 + … = 278), under the bull's 300, which now sets the hero's height — the panel now
     // runs a little past it, where it used to stop at 229 and leave the bottom third of the
     // column empty beside a full-height body. The slack inside a panel sits between its elements
     // rather than all at the end.
     /// 215, down from 250. The tallest panel's content is 196 (title + two chips), so 250 left
     /// 54pt of empty Spacer under every state — invisible on its own, but it stacked with the
     /// figure's fade to push everything below the hero a long way down.
-    private static let contentHeight: CGFloat = 215
-    private static let panelTop: CGFloat = 32
+    /// 240, up from 215 (2026-12-10), for the combined base panel: title 62 + 14 + strip 27 + 8 +
+    /// tag 12 + 5 + card ~91 = 219, now the same on every phone. The column is still 14 + 3 + 28 + 240 = 285,
+    /// under the bull's 300, so the hero — and the chevron under it — do not move.
+    private static let contentHeight: CGFloat = 240
+    /// 14, down from 32 (2026-12-10). The tallest panel, what's due, ran down close enough to the
+    /// scroll chevron under the hero to crowd it. Raising the whole column — bar and panels together,
+    /// so the bar never jumps between states — buys that clearance back.
+    private static let panelTop: CGFloat = 14
     private static let segmentHeight: CGFloat = 3
     /// 7, up from 4. At 4 the segments read as one divided bar rather than three separate ones.
     private static let segmentSpacing: CGFloat = 7
@@ -1439,7 +1518,7 @@ private struct BMHeroShowcase: View {
     /// else is how the chevron ends up on top of the pill the next time the pill moves.
     private static let figureLabelInset: CGFloat = 16
 
-    /// gaps, due, push, and gaps again to close the loop.
+    /// base, gaps, due, and base again to close the loop.
     private var panels: [BMBeat] { beats + [beats[0]] }
     private var loopPoint: Int { beats.count }
 
@@ -1453,6 +1532,15 @@ private struct BMHeroShowcase: View {
                 panelRow
             }
             .padding(.top, Self.panelTop)
+            // SWIPEABLE AS WELL AS AUTOMATIC (2026-12-11). The row follows the thumb; on release
+            // it goes to the next or previous panel, or settles back, and the auto-advance carries
+            // on from there — see `dragChanged` / `dragEnded`.
+            //
+            // A UIKIT PAN, NOT A SwiftUI DragGesture. It fails the moment a touch moves more
+            // vertically than sideways, which hands it to the paywall's scroll untouched; a
+            // DragGesture either blocked that scroll or ran alongside it, moving both at once.
+            .contentShape(Rectangle())
+            .gesture(BMHorizontalPan(onChange: dragChanged, onEnd: dragEnded))
         }
         .padding(.leading, -Self.leadingBleed)
         .onAppear(perform: start)
@@ -1490,13 +1578,17 @@ private struct BMHeroShowcase: View {
             // `lastAngle == nil`) and the angle branch deliberately runs before the auto-rotate
             // block, so a literal here is placement and nothing more. Driving this from `@State`
             // would stop the spin the first time it moved.
-            angle: 45,
+            // BACK TO THE VIEWER, 2026-12-11. The first panel is now Master Your Base, whose figure
+            // is Deadlifts — and the Deadlifts highlight is mostly on the back (hamstrings, glutes,
+            // spinal erectors, traps). Opening on it puts the lit muscles in front of the reader at
+            // once, rather than after the turn. 45 (described above) is the previous value.
+            angle: 180,
             lockTilt: true,
             shade: 0.60,
             background: UIColor(BMPalette.bg),
             tint: tint,
             // AFTER `tint`, because the initialiser's order is positional even with labels. Only
-            // the personalised first panel supplies any — the gaps, lit teal on an amber body.
+            // the personalised gaps panel supplies any — the gaps, lit teal on an amber body.
             regionTints: current.regionTints,
             autoRotate: !reduceMotion,
             // Flipped again, to compare. This screen only — the Body tab, onboarding and the
@@ -1575,28 +1667,48 @@ private struct BMHeroShowcase: View {
     /// you have already seen, in a strip 3pt tall. It replaced a vertical coloured rail that said
     /// only the first of those.
     private var segments: some View {
-        HStack(spacing: Self.segmentSpacing) {
-            ForEach(beats.indices, id: \.self) { slot in
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(BMSpec.chipBorder)
-                        Capsule()
-                            // AMBER FOR ALL THREE, not each state's own colour. Per-state tints
-                            // made the bar a second legend — a strip that changed meaning as it
-                            // filled, competing with the figure and the title that already carry
-                            // the state's colour. One colour makes it read as what it is: a
-                            // position indicator, not a reading.
-                            .fill(BMSpec.gold)
-                            .frame(width: geo.size.width * progress(for: slot))
+        // DRIVEN BY A CLOCK, NOT BY ANIMATING STORED FILLS. Each frame computes every segment from
+        // where the row is and how long the current panel has been held. A swipe therefore
+        // finishes the old segment and starts the new one in a single frame: there is no in-flight
+        // animation to interrupt, which is what left two segments filling at once.
+        TimelineView(.animation(paused: holdStart == nil || pausedFill != nil)) { context in
+            HStack(spacing: Self.segmentSpacing) {
+                ForEach(beats.indices, id: \.self) { slot in
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(BMSpec.chipBorder)
+                            Capsule()
+                                // AMBER FOR ALL OF THEM, not each state's own colour. Per-state
+                                // tints made the bar a second legend — a strip that changed meaning
+                                // as it filled, competing with the figure and the title that
+                                // already carry the state's colour. One colour makes it read as
+                                // what it is: a position indicator, not a reading.
+                                .fill(BMSpec.gold)
+                                .frame(width: geo.size.width * progress(for: slot, at: context.date))
+                        }
                     }
+                    .frame(height: Self.segmentHeight)
                 }
-                .frame(height: Self.segmentHeight)
             }
         }
+        // NO IMPLICIT ANIMATION. Widths derive from `index`, which changes inside the slide's
+        // animation; without this a segment would tween to full across the slide instead of
+        // snapping.
+        .transaction { $0.animation = nil }
         .accessibilityHidden(true)
     }
 
-    private func progress(for slot: Int) -> CGFloat { fills[slot] }
+    /// Earlier panels full, later ones empty, the current one by its clock. On the loop's
+    /// duplicate (`index == loopPoint`) the current slot is 0, so the whole bar empties the moment
+    /// the last panel starts sliding away — "all back to grey at once", as before.
+    private func progress(for slot: Int, at now: Date) -> CGFloat {
+        let current = index % beats.count
+        if slot < current { return 1 }
+        if slot > current { return 0 }
+        if let pausedFill { return CGFloat(pausedFill) }
+        guard let holdStart else { return 0 }
+        return CGFloat(min(max(now.timeIntervalSince(holdStart) / holdLength, 0), 1))
+    }
 
     // MARK: The sliding row
 
@@ -1615,11 +1727,14 @@ private struct BMHeroShowcase: View {
                         .frame(width: geo.size.width, alignment: .leading)
                 }
             }
-            .offset(x: -CGFloat(index) * (geo.size.width + Self.panelSpacing))
+            .offset(x: -CGFloat(index) * (geo.size.width + Self.panelSpacing) + dragOffset)
         }
         .frame(height: Self.contentHeight)
         .clipped()
-        // NOTHING TO GRAB. The outer paywall scroll owns every gesture here.
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+            panelStride = $0 + Self.panelSpacing
+        }
+        // Nothing in a panel is tappable; the swipe is on the column around it.
         .allowsHitTesting(false)
     }
 
@@ -1630,45 +1745,112 @@ private struct BMHeroShowcase: View {
 
         guard !reduceMotion else {
             ready = true
-            fills[0] = 1
+            pausedFill = 1
             return
         }
 
+        runLoop()
+    }
+
+    /// The auto-advance: hold the current panel, slide to the next, forever. `elapsed` resumes a
+    /// hold part-way — after a swipe that settled back — instead of starting it over.
+    private func runLoop(elapsed: Double = 0) {
+        loop?.cancel()
+        pausedFill = nil
+        holdStart = Date().addingTimeInterval(-elapsed)
         loop = Task { @MainActor in
-            // NO SLEEP BEFORE THE PANELS EITHER. The 140ms here was the figure's reveal delay,
-            // and the step sequence inherited it — so the first panel's hold did not begin until
-            // the wait for the figure was over. `ready` is now set by `onFirstDraw`, which is
-            // independent of this loop, so the panels can start immediately.
+            // NO SLEEP BEFORE THE PANELS EITHER. `ready` is set by `onFirstDraw`, independent of
+            // this loop, so the first hold starts immediately.
+            var remaining = holdLength - elapsed
             while !Task.isCancelled {
-                // The fill IS the hold, so the bar can never describe a state other than the one
-                // on screen. Each segment fills once, left to right, and then stays put.
-                let slot = index % beats.count
-                withAnimation(.linear(duration: Self.hold)) { fills[slot] = 1 }
-                try? await Task.sleep(for: .seconds(Self.hold))
+                try? await Task.sleep(for: .seconds(max(remaining, 0)))
                 guard !Task.isCancelled else { return }
-
-                let next = index + 1
-                let arriving = panels[next]
-
-                // ALL THREE BACK TO GREY AT ONCE, AND NOT ANIMATED. Once the third has filled
-                // there is nothing left to show, so the bar empties rather than draining or
-                // rewinding — set outside `withAnimation` so it snaps.
-                if next == loopPoint {
-                    fills = Array(repeating: 0, count: beats.count)
-                }
-
-                withAnimation(.easeInOut(duration: Self.slide)) { index = next }
-                await walk(
-                    from: weights, to: arriving.weights,
-                    fromTint: tint, toTint: UIColor(arriving.figureTint),
-                    seconds: Self.slide
-                )
+                await slide(to: index + 1, seconds: Self.slide)
                 guard !Task.isCancelled else { return }
-
-                // Landed on the duplicate: snap back with no animation. Invisible, because only
-                // one panel is ever in the slot and the two are the same panel.
-                if next == loopPoint { index = 0 }
+                holdStart = Date()
+                remaining = holdLength
             }
+        }
+    }
+
+    /// Moves the row to `target` with the figure's walk alongside. Shared by the auto-advance and
+    /// by swipes, so the two cannot look different. Also settles any drag offset, so a swipe's
+    /// release carries on from wherever the thumb left the row.
+    private func slide(to target: Int, seconds: Double) async {
+        sliding = true
+        defer { sliding = false }
+        holdStart = nil
+        pausedFill = nil
+        let arriving = panels[target]
+
+        withAnimation(.easeInOut(duration: seconds)) {
+            index = target
+            dragOffset = 0
+        }
+        await walk(
+            from: weights, to: arriving.weights,
+            fromTint: tint, toTint: UIColor(arriving.figureTint),
+            seconds: seconds
+        )
+
+        // Landed on the duplicate: snap back with no animation. Invisible, because only one panel
+        // is ever in the slot and the two are the same panel.
+        if target == loopPoint { index = 0 }
+    }
+
+    // MARK: Swiping
+
+    /// The thumb moved. The first call takes over from the auto-advance — the loop stops and the
+    /// current segment freezes where it was — and every call moves the row with the thumb.
+    private func dragChanged(_ dx: CGFloat) {
+        if !dragging {
+            guard !sliding, !reduceMotion else { return }
+            dragging = true
+            loop?.cancel()
+            pausedFill = Double(progress(for: index % beats.count, at: Date()))
+        }
+        // NOTHING BEFORE THE FIRST PANEL. The row has a copy of the first after the last, which
+        // is what makes forward wrap, but nothing ahead of the first — so pulling right there
+        // stretches at a quarter of the thumb's travel and settles back.
+        let resisted = (index == 0 && dx > 0) ? dx * 0.25 : dx
+        dragOffset = min(max(resisted, -panelStride), panelStride)
+    }
+
+    /// The thumb lifted. A quarter of a panel, or a flick, commits; anything less settles back and
+    /// the frozen hold resumes where it stopped.
+    private func dragEnded(_ dx: CGFloat, _ velocity: CGFloat) {
+        guard !reduceMotion else {
+            // No following and no auto-advance under Reduce Motion: a swipe just changes the panel.
+            guard abs(dx) > 40 else { return }
+            let next = ((index + (dx < 0 ? 1 : -1)) % beats.count + beats.count) % beats.count
+            index = next
+            weights = beats[next].weights
+            tint = UIColor(beats[next].figureTint)
+            return
+        }
+        guard dragging else { return }
+        dragging = false
+
+        let commit = abs(dx) > panelStride * 0.25 || abs(velocity) > 300
+        var step = 0
+        if commit && dx < 0 && velocity <= 300 { step = 1 }
+        if commit && dx > 0 && velocity >= -300 && index > 0 { step = -1 }
+
+        guard step != 0 else {
+            let resume = (pausedFill ?? 0) * holdLength
+            withAnimation(.spring(duration: 0.3)) { dragOffset = 0 }
+            runLoop(elapsed: resume)
+            return
+        }
+
+        // THE REST OF THE DISTANCE AT THE AUTO-ADVANCE'S PACE, so a long drag is not followed by
+        // a full-length slide; floored so a near-complete one still visibly lands.
+        let left = Double(1 - min(abs(dragOffset) / panelStride, 1))
+        let seconds = max(Self.slide * left, 0.25)
+        loop = Task { @MainActor in
+            await slide(to: index + step, seconds: seconds)
+            guard !Task.isCancelled else { return }
+            runLoop()
         }
     }
 
@@ -1715,9 +1897,73 @@ private struct BMHeroShowcase: View {
     }
 }
 
+/// A pan that only ever claims a sideways drag.
+///
+/// It FAILS as soon as a touch has moved more vertically than horizontally, before it would have
+/// begun, so the paywall's scroll view gets every vertical drag exactly as if this were not here.
+/// Once it begins it owns the touch, so the page does not drift while a panel is being dragged.
+private struct BMHorizontalPan: UIGestureRecognizerRepresentable {
+    let onChange: (CGFloat) -> Void
+    /// Translation and velocity on release; both 0 if the system cancelled the touch.
+    let onEnd: (CGFloat, CGFloat) -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> Recognizer { Recognizer() }
+
+    func handleUIGestureRecognizerAction(_ recognizer: Recognizer, context: Context) {
+        let view = recognizer.view
+        switch recognizer.state {
+        case .began, .changed:
+            onChange(recognizer.translation(in: view).x)
+        case .ended:
+            onEnd(recognizer.translation(in: view).x, recognizer.velocity(in: view).x)
+        case .cancelled:
+            onEnd(0, 0)
+        default:
+            break
+        }
+    }
+
+    final class Recognizer: UIPanGestureRecognizer {
+        private var origin: CGPoint?
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            super.touchesBegan(touches, with: event)
+            origin = touches.first?.location(in: view)
+        }
+
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+            if state == .possible, let origin, let point = touches.first?.location(in: view) {
+                let dx = point.x - origin.x
+                let dy = point.y - origin.y
+                if abs(dy) > 6 && abs(dy) > abs(dx) {
+                    state = .failed
+                    return
+                }
+            }
+            super.touchesMoved(touches, with: event)
+        }
+
+        override func reset() {
+            super.reset()
+            origin = nil
+        }
+    }
+}
+
 /// One panel: title, lifts, and — for the Smart Sessions state only — a tag above the card.
 private struct BMBeatSection: View {
     let beat: BMBeat
+
+    /// The panel's width, read once laid out. Only the base strip uses it, to size its tiles.
+    @State private var columnWidth: CGFloat = 0
+
+    /// The base strip's tile side: as large as five fit across the column, capped at
+    /// `baseTileMax`, and never below the 27 the layout below was tuned around.
+    private var baseSide: CGFloat {
+        guard columnWidth > 0 else { return Self.baseTileFloor }
+        let fit = floor((columnWidth - 4 * Self.baseGap) / 5)
+        return max(Self.baseTileFloor, min(Self.baseTileMax, fit))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1749,7 +1995,7 @@ private struct BMBeatSection: View {
     /// being "KNOW" and the phrase. Fixed 31pt rows hold the pair at 62 whichever phrase is in it.
     private var title: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(BMCopy.beatTitleLead)
+            Text(beat.lead)
                 .foregroundStyle(.white)
                 .frame(height: 31, alignment: .leading)
             Text(beat.phrase)
@@ -1761,7 +2007,7 @@ private struct BMBeatSection: View {
         .lineLimit(1)
         .minimumScaleFactor(0.75)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Know \(beat.phrase.lowercased())")
+        .accessibilityLabel("\(beat.lead.capitalized) \(beat.phrase.lowercased())")
         .accessibilityAddTraits(.isHeader)
     }
 
@@ -1769,61 +2015,146 @@ private struct BMBeatSection: View {
     private var content: some View {
         switch beat.content {
         case .gaps(let gaps, let heading):
-            // NAMES, NOT PICTURES. This was two cropped viewports onto the figure; they were
-            // accurate and they asked the reader to study them. The body beside this panel is
-            // already showing WHERE — lit magenta — so all this has to do is say WHICH, in the
-            // same colour, so the two connect without a legend.
-            // 14, NOT 9. The label names the list below it, and at 9 the two were close enough
-            // to read as one wrapped line of text rather than as a heading over a block.
+            // NAMES, NOT PICTURES. The body beside this panel is already showing WHERE — lit teal —
+            // so all this has to do is say WHICH, and connect the two. (The personalised panel's
+            // rendering; dormant while `all(customisedFor:)` always returns the common panel.)
             VStack(alignment: .leading, spacing: 14) {
                 Text(heading)
                     .font(.system(size: 9.5, weight: .bold))
                     .tracking(1.2)
                     .foregroundStyle(BMSpec.gold)
 
-                // DOT AND NAME BOTH IN THE GAP COLOUR.
-                //
-                // This was tried with white names and only the dot coloured, on the reasoning
-                // that three same-hue rows read as a block. That was true of the magenta it was
-                // then — at full brightness it was the loudest thing on the panel. The teal is
-                // quiet enough for the whole line to carry it, and the tie between a word here
-                // and a lit muscle on the body is stronger when the word itself is the colour.
-                // IN ITS OWN PANEL, so three coloured lines read as one list rather than as
-                // three loose labels drifting under a heading. There is nothing else on this
-                // screen to bound them — the figure beside them has no edge of its own, and the
-                // rows' only shared property was their hue.
-                //
-                // DELIBERATELY ALMOST NOTHING: a 4% fill and a hairline. The rows are already
-                // teal on near-black and the panel only has to say "these belong together"; a
-                // visible card would make the gaps look like a feature being sold rather than a
-                // reading of the reader's own body, which is the one thing this panel is for.
-                VStack(alignment: .leading, spacing: 9) {
+                VStack(alignment: .leading, spacing: 12) {
                     ForEach(gaps) { gap in
-                        HStack(spacing: 8) {
-                            Circle()
+                        HStack(spacing: 10) {
+                            Capsule()
                                 .fill(MuscleGap.gapTint)
-                                .frame(width: 7, height: 7)
+                                .frame(width: 3, height: 18)
 
                             Text(gap.shortName)
-                                .font(.interSemiBold(size: 15))
-                                .foregroundStyle(MuscleGap.gapTint)
+                                .font(.interSemiBold(size: 16))
+                                .foregroundStyle(.white.opacity(0.92))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.85)
                         }
+                        .accessibilityElement(children: .combine)
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 11)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 10)
-                        .fill(Color.white.opacity(0.04))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10)
-                                .strokeBorder(MuscleGap.gapTint.opacity(0.22), lineWidth: 1)
-                        )
-                )
             }
+        case .suggestion(let gaps, let heading, let lift):
+            // THE GAPS, THEN ONE LIFT THAT FILLS THEM ALL (2026-12-11). Was a lift per gap, which
+            // read as homework — three more exercises. One suggestion covering all three is the
+            // better pitch and the truer one: it is how a reader would actually close them.
+            //
+            // HEIGHT: 12 heading + 6 + 3 × 17 + 2 × 2 + 8 + 2 + 52 card ≈ 135, about the 136 the
+            // what's-due panel uses, so this clears the chevron about as well.
+            VStack(alignment: .leading, spacing: 6) {
+                Text(heading)
+                    .font(.system(size: 9.5, weight: .bold))
+                    .tracking(1.2)
+                    .foregroundStyle(BMSpec.gold)
+
+                // Same teal-bar rows as before, a size smaller — they are the setup now, and the
+                // card under them is the point.
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(gaps) { gap in
+                        HStack(spacing: 9) {
+                            Capsule()
+                                .fill(MuscleGap.gapTint)
+                                .frame(width: 3, height: 15)
+                            Text(gap.name)
+                                .font(.interSemiBold(size: 14.5))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        .frame(height: 17)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(heading.capitalized): " + gaps.map(\.name).joined(separator: ", "))
+
+                // 12 between the list and the card (6 + 6), up from 8 (2026-12-11).
+                BMSuggestionCard(exercise: lift, gapCount: gaps.count)
+                    .padding(.top, 6)
+            }
+        case .due(let muscles):
+            // A WINDOW ONTO EACH MUSCLE, then the word for it and how long it has rested. The
+            // window is lit in the due colour, as is the same muscle on the figure beside it — so
+            // the panel and the body agree without a key.
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(muscles) { muscle in
+                    HStack(spacing: 12) {
+                        MuscleRegionViewport(
+                            regions: muscle.regions,
+                            centre: muscle.centre,
+                            facesBack: muscle.facesBack,
+                            tint: BMSpec.due,
+                            // 62: two rows plus the title fit the panel's 215 with a few points
+                            // spare. Larger and the second row is cut.
+                            side: 62,
+                            cornerRadius: 12,
+                            zoom: BMBeat.dueZoom,
+                            accessibilityName: muscle.name
+                        )
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(muscle.name)
+                                .font(.interSemiBold(size: 16))
+                                .foregroundStyle(.white.opacity(0.92))
+                            Text(muscle.detail)
+                                .font(.inter(size: 12.5))
+                                .foregroundStyle(BMSpec.due)
+                        }
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(muscle.name), \(muscle.detail.lowercased())")
+                }
+            }
+        case .base(let lifts):
+            // PANELS 1 AND 4 IN ONE (2026-12-10). The five as a strip, the first — Deadlifts — lit
+            // with a gold border and the rest faded, then the Smart Session card for that lift.
+            // The strip says "these are your base", the lit tile says "this is today's", and the
+            // card under it is what pushing it looks like. The figure beside it is Deadlifts' muscles.
+            //
+            // FADED, NOT GREY. The other four keep their colour at low opacity, so they read as
+            // waiting their turn rather than as disabled.
+            // 8 and 5, both a third off the 12 and 8 they were (2026-12-11): with the smaller
+            // tiles, they pull the card's bottom edge up off the scroll chevron, to roughly the
+            // clearance the what's-due panel has.
+            VStack(alignment: .leading, spacing: 8) {
+                // TILES GROW INTO THE AIR ABOVE THEM, NOT DOWN (2026-12-11). Whatever the tiles
+                // gain over 27, the panel's content is pulled up by the same amount (the negative
+                // top padding below), so the label, the card and the clearance over the chevron
+                // stay exactly where the 27pt version put them. The gap under the title gives way
+                // instead: 14 at 27pt, about 8 at 33.
+                //
+                // As wide as the column allows: ~29 on a 375pt iPhone, ~33 on 393, 34 (the cap)
+                // on a Pro Max.
+                HStack(spacing: Self.baseGap) {
+                    ForEach(Array(lifts.enumerated()), id: \.element.id) { index, lift in
+                        baseTile(lift, active: index == 0, side: baseSide)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { columnWidth = $0 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(lifts.map(\.name).joined(separator: ", ")
+                                    + ". \(lifts.first?.name ?? "") selected.")
+
+                // Same treatment as the old push panel's tag: amber, because it is the product's
+                // name rather than part of the green state.
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("SMART SESSIONS")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .tracking(1.2)
+                        .foregroundStyle(BMSpec.gold)
+                    BMSessionCard()
+                }
+            }
+            .padding(.top, Self.baseTileFloor - baseSide)
         case .chips(let chips):
             VStack(spacing: 12) {
                 ForEach(chips.indices, id: \.self) { BMLiftChip(chip: chips[$0]) }
@@ -1831,6 +2162,34 @@ private struct BMBeatSection: View {
         case .session:
             BMSessionCard()
         }
+    }
+
+    /// 27 is what the panel's vertical layout was tuned at; see `baseSide`.
+    private static let baseTileFloor: CGFloat = 27
+    /// 34: 7pt over the floor takes the gap under the title from 14 to 7, and no further.
+    private static let baseTileMax: CGFloat = 34
+    private static let baseGap: CGFloat = 4
+
+    /// One strength-tier lift in the base strip. Gold icon either way; the active one is at full
+    /// strength with a gold border, the others are the same tile faded. The icon fills all but a
+    /// 4pt inset.
+    private func baseTile(_ lift: TrendsCalculator.FundamentalExercise, active: Bool, side: CGFloat) -> some View {
+        Color.clear
+            .frame(width: side, height: side)
+            .overlay {
+                Image(lift.icon)
+                    .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(BMSpec.gold)
+                    .padding(4)
+            }
+            .background(BMSpec.chipFill)
+            .clipShape(RoundedRectangle(cornerRadius: 9))
+            .overlay(
+                RoundedRectangle(cornerRadius: 9)
+                    .strokeBorder(active ? BMSpec.gold : BMSpec.chipBorder, lineWidth: active ? 1.5 : 1)
+            )
+            .opacity(active ? 1 : 0.35)
     }
 }
 
@@ -1850,25 +2209,53 @@ private struct BMChip {
     /// evidence for that is when each lift was last done. So the line carries the date and the
     /// verdict it produces.
     ///
-    /// THE DATE ALONE, NO VERDICT. This briefly read "6 days ago · due soon", which put the app's
-    /// conclusion on the chip — and the conclusion is the thing the panel is demonstrating, not
-    /// something to assert twice. Six and eight days are long enough that a reader draws "due" for
+    /// NOW THE MUSCLE AND HOW LONG IT HAS RESTED — "Glutes · rested 6 days". Recency is still the
+    /// evidence, but said of the MUSCLE rather than of the lift: "rested" is the reason it is due,
+    /// where "6 days ago" was only a date. One muscle each, not the full list the line once
+    /// carried, so it names why this lift rather than repeating the figure.
+    ///
+    /// STILL NO VERDICT. This briefly read "6 days ago · due soon", which put the app's conclusion
+    /// on the chip — and the conclusion is the thing the panel is demonstrating, not something to
+    /// assert twice. Six and eight days rested is long enough that a reader draws "due" for
     /// themselves, which is a more convincing way to be told it.
     let detail: String
 }
 
+/// One muscle on the "Know what's due" panel: a window onto it, its name, and how long it has
+/// rested.
+private struct BMDueMuscle: Identifiable {
+    let name: String
+    let detail: String
+    /// Every region the name covers, lit together on the figure and in the viewport.
+    let regions: [String]
+    /// Where to aim the viewport. x 0 is the midline — both sides of the body in one window.
+    let centre: (x: CGFloat, y: CGFloat)
+    let facesBack: Bool
+    var id: String { name }
+}
+
 private enum BMContent {
+    /// The five strength-tier lifts, in tier order.
+    case base([TrendsCalculator.FundamentalExercise])
+    /// UNUSED SINCE "WHAT'S DUE" SHOWS MUSCLES, kept with `BMLiftChip` so the lift-chip version
+    /// is a one-line swap back.
     case chips([BMChip])
+    /// Muscles that are due, each with a viewport onto it.
+    case due([BMDueMuscle])
     case session
     /// Uncovered muscles, named. The heading travels with them because the two presentations of
     /// this panel cannot share one: post-onboarding it is the reader's real selection and says so,
     /// and every time after it is an illustration that must not.
     case gaps([MuscleGap], heading: String)
+    /// A few gaps by name, then ONE lift suggested to fill them — the COMMON GAPS panel.
+    case suggestion([BMGap], heading: String, lift: UUID)
 }
 
 /// One state of the hero.
 private struct BMBeat {
-    /// Second line of the title. "KNOW" is fixed above it.
+    /// First line of the title, in white. "KNOW" unless the panel says otherwise.
+    var lead: String = BMCopy.beatTitleLead
+    /// Second line of the title, in the accent.
     let phrase: String
     /// The state's ONE colour: title phrase, progress segment, chips, figure, and the pill at the
     /// figure's feet. Amber, red, green — in panel order.
@@ -1886,9 +2273,9 @@ private struct BMBeat {
     let tag: String?
     let content: BMContent
 
-    static let all: [BMBeat] = [gaps, due, push]
+    static let all: [BMBeat] = [base, gaps, due]
 
-    /// The three panels, with panel 1 built from the reader's actual lifts when we can.
+    /// The panels, with the gaps panel (second) built from the reader's actual lifts when we can.
     ///
     /// ONLY STRAIGHT AFTER ONBOARDING, and the restriction is the point. The customised panel
     /// claims "these are your gaps", which is only safe while the account is known to hold the
@@ -1898,8 +2285,56 @@ private struct BMBeat {
     ///
     /// Everywhere else keeps `gaps`, which is illustrative and always makes its point.
     static func all(customisedFor selected: [UUID]?) -> [BMBeat] {
-        guard let selected, let custom = personalGaps(for: selected) else { return all }
-        return [custom, due, push]
+        // SAME GAPS, SAME LIFT, PERSONAL BODY (2026-12-11). Straight after onboarding the figure is
+        // the reader's real coverage and the language is theirs ("YOUR GAPS TODAY", "YOUR
+        // COVERAGE"), but the gaps named and the lift suggested are the FIXED common set. Whatever
+        // the reader picked in onboarding, forearms, traps and obliques stay short, and Farmer's
+        // Carries addresses them — so the claim holds without computing a gap list per reader.
+        // `personalGaps` (computed gaps, no suggestion) is kept, unused.
+        guard let selected else { return all }
+        return [base, personalSuggestion(for: selected), due]
+    }
+
+    /// The gaps panel straight after onboarding: the reader's own coverage map with the fixed
+    /// common gaps lit teal over it, then the same list and Farmer's Carries card as `gaps`.
+    ///
+    /// The gaps are lit at full regardless of the reader's real level there — a reader who took
+    /// Shrugs has more upper trap than this shows — because the panel's gaps and its suggestion
+    /// have to match the common version exactly.
+    ///
+    /// THE ONE EXCEPTION: SHRUGS. A reader who took any shrug has the upper traps covered, so
+    /// "Traps" narrows to "Mid traps" and only those are lit teal; the upper traps
+    /// show at the reader's real (gold) coverage. Everything else is unchanged, and the common
+    /// panel never narrows.
+    private static func personalSuggestion(for selected: [UUID]) -> BMBeat {
+        let shrugs: Set<UUID> = [Exercise.barbellShrugsId, Exercise.dumbbellShrugsId,
+                                 Exercise.trapBarShrugsId, Exercise.machineShrugsId]
+        let tookShrugs = selected.contains(where: shrugs.contains)
+        let gaps = commonGaps.map { gap in
+            tookShrugs && gap.id == "Traps"
+                ? BMGap(name: "Mid traps", regions: ["midTraps"])
+                : gap
+        }
+
+        var map = MuscleActivation.coverageWeights(exerciseIds: selected)
+        var tints: [String: UIColor] = [:]
+        for gap in gaps {
+            for region in gap.regions {
+                map[region] = 1
+                tints[region] = UIColor(MuscleGap.gapTint)
+            }
+        }
+        return BMBeat(
+            lead: BMCopy.beatGapsLead,
+            phrase: BMCopy.beatGaps,
+            accent: BMSpec.gold,
+            weights: map,
+            figureTint: BMSpec.gold,
+            regionTints: tints,
+            figureLabel: BMCopy.figureLabelPersonal,
+            tag: nil,
+            content: .suggestion(gaps, heading: BMCopy.gapsToday, lift: Exercise.farmersCarriesId)
+        )
     }
 
     /// Panel 1 against a real selection, or nil if that selection does not produce a clean story.
@@ -1940,6 +2375,7 @@ private struct BMBeat {
         }
 
         return BMBeat(
+            lead: BMCopy.beatGapsLead,
             phrase: BMCopy.beatGaps,
             accent: BMSpec.gold,
             // THE READER'S REAL MAP, not the doctored one below. It can be honest here precisely
@@ -1955,7 +2391,27 @@ private struct BMBeat {
         )
     }
 
-    // MARK: 1 — the gaps
+    // MARK: 1 — the base
+
+    /// The five strength-tier lifts as a strip with Deadlifts lit, and the Smart Session card for
+    /// Deadlifts beneath — the base and how you push it, in one panel. Was two panels: a gold
+    /// five-lift coverage map, and "Know when to push".
+    ///
+    /// The same for every reader. Everyone has the five, so there is nothing to personalise.
+    private static let base = BMBeat(
+        lead: BMCopy.beatBaseLead,
+        phrase: BMCopy.beatBase,
+        // GREEN AND DEADLIFTS, taken over from the push panel this absorbed: the figure shows the
+        // lit tile's muscles, not all five's, so body, strip and card all point at one lift.
+        accent: BMSpec.green,
+        weights: MuscleActivation.coverageWeights(exerciseIds: [Exercise.deadliftsId]),
+        figureTint: BMSpec.green,
+        figureLabel: "PROGRESS",
+        tag: nil,
+        content: .base(TrendsCalculator.fundamentalExercises)
+    )
+
+    // MARK: 2 — the gaps
 
     /// LIT IS COVERED, UNLIT IS MISSED. Nothing else.
     ///
@@ -1968,7 +2424,7 @@ private struct BMBeat {
     /// The honest version needs no key at all: what is dark is what is missing. The two chips
     /// name exactly the dark parts — biceps and calves — so the connection is made by the words,
     /// not by a legend.
-    /// Panel 1 for every reader the personalised version cannot be built for.
+    /// The gaps panel for every reader the personalised version cannot be built for.
     ///
     /// SAME TREATMENT, DIFFERENT CLAIM. This used to be a different KIND of panel: dark patches
     /// over a doctored map with two exercise chips beside it. That made the paywall look like two
@@ -1981,6 +2437,7 @@ private struct BMBeat {
     /// the hero's credibility is why the personalised panel works at all. "COMMON GAPS" says the
     /// same shape of thing about nobody in particular.
     private static let gaps = BMBeat(
+        lead: BMCopy.beatGapsLead,
         phrase: BMCopy.beatGaps,
         accent: BMSpec.gold,
         weights: Self.illustrativeGapMap,
@@ -1989,20 +2446,30 @@ private struct BMBeat {
         // Not `figureLabelPersonal`. Same reason as the heading — see above.
         figureLabel: "COVERAGE",
         tag: nil,
-        content: .gaps(Self.illustrativeGaps, heading: BMCopy.commonGaps)
+        content: .suggestion(Self.commonGaps, heading: BMCopy.commonGaps, lift: Exercise.farmersCarriesId)
     )
 
-    /// THREE GAPS, CHOSEN SO ONE IS ALWAYS FACING YOU. The hero turns continuously, so a reader who
-    /// glances at it sees an arbitrary angle — and a set of gaps all on one side would show a plain
-    /// body half the time, which is the half that sells nothing.
+    /// THREE GAPS, CHOSEN FOR THE LIFT THAT FILLS THEM (2026-12-11). Was abs, lower traps and
+    /// forearms, each with its own lift. Now the panel suggests one lift, Farmer's Carries, so the
+    /// gaps are the ones the muscle data says it actually closes against the five fundamentals:
     ///
-    /// Verified against the asset's own `angle` field rather than guessed: abs sit at 0 degrees,
-    /// lower traps at 180, forearm extensors at 115. Front, back and the side between them, so
-    /// there is no orientation with nothing lit.
+    ///   forearms     — the five reach 0.66 on the flexors and 0 on the extensors; carries 1.00
+    ///   upper traps  — the five reach 0.62; carries 0.90 (primary)
+    ///   obliques     — the five reach 0.27; carries 0.62
     ///
-    /// They are also all REAL gaps of the five fundamentals — `MuscleGap`'s permanent set plus abs —
-    /// so the illustration is not inventing a weakness the five do not actually leave.
-    private static let illustrativeGaps: [MuscleGap] = [.abs, .lowerTraps, .forearms]
+    /// NOT LOWER TRAPS OR ABS, though they were the old picks: carries have no lower-trap mapping at
+    /// all and work the abs only as a stabiliser (0.25), so naming them would promise more than
+    /// the lift delivers.
+    ///
+    /// Still one on each face as the hero turns: upper traps on the back, obliques at the sides of
+    /// the front, forearms between.
+    static let commonGaps: [BMGap] = [
+        BMGap(name: "Forearms", regions: ["forearmExtensors", "forearmFlexors", "brachioradialis"]),
+        // "TRAPS", UPPER AND MID LIT (2026-12-11) — exactly what the muscle data credits carries
+        // with: upper 0.90, mid 0.58. NOT the lower traps, which carries have no mapping for.
+        BMGap(name: "Traps", regions: ["upperTraps", "midTraps"]),
+        BMGap(name: "Obliques", regions: ["obliques"]),
+    ]
 
     /// The five fundamentals' honest coverage, with the three illustrative gaps lit.
     ///
@@ -2014,7 +2481,7 @@ private struct BMBeat {
         var map = MuscleActivation.coverageWeights(
             exerciseIds: TrendsCalculator.fundamentalExercises.map(\.id)
         )
-        for gap in illustrativeGaps {
+        for gap in commonGaps {
             for region in gap.regions { map[region] = 1 }
         }
         return map
@@ -2022,7 +2489,7 @@ private struct BMBeat {
 
     private static var illustrativeGapTints: [String: UIColor] {
         var tints: [String: UIColor] = [:]
-        for gap in illustrativeGaps {
+        for gap in commonGaps {
             // Every region of the gap, not just the named one — same rule as `personalGaps`.
             for region in gap.regions { tints[region] = UIColor(MuscleGap.gapTint) }
         }
@@ -2081,7 +2548,7 @@ private struct BMBeat {
         return map
     }()
 
-    // MARK: 2 — what's due
+    // MARK: 3 — what's due
 
     /// The whole upper body, worked hard and recently — so legs and back are the only grey.
     ///
@@ -2111,20 +2578,68 @@ private struct BMBeat {
         return out
     }()
 
+    /// MUSCLES, NOT LIFTS. This listed Squats and Barbell Rows with the muscle in small print.
+    /// The claim is about the BODY — what has rested long enough — so the muscle is the headline
+    /// and the window onto it is the picture; which lift to train it with is the app's job after
+    /// purchase, not this panel's.
+    ///
+    /// TWO COLOURS ON ONE BODY, the same device the gaps panel uses. Red-orange is still what was
+    /// worked; the due muscles are lit violet on top, and the viewports beside them are violet too,
+    /// so the word, the window and the place on the figure are one colour.
+    ///
+    /// ONE FRONT, ONE BACK. The hero turns continuously, so two muscles on the same side would
+    /// leave the figure showing no violet for half of every turn — the same reasoning as the
+    /// illustrative gaps. Quads face the reader; lats face away.
+    ///
+    /// BIG MUSCLES, BOTH SIDES. Glutes went first (a close-up of the backside is the one picture a
+    /// paywall can do without), then mid-back, which was too small a patch to read at a glance.
+    /// Quads and lats are two of the largest areas on the figure, and each window takes in the
+    /// pair — both thighs, both lats — so it reads as a part of a body rather than a texture.
+    ///
+    /// Framed on the midline at each pair's vertical middle. Both pairs span about ±0.25 across
+    /// (measured from the mesh), which `dueZoom` fits with a margin.
+    private static let dueMuscles: [BMDueMuscle] = [
+        BMDueMuscle(name: "Quads", detail: "Rested 6 days",
+                    regions: ["centralQuads", "outerQuads", "innerQuads"],
+                    centre: (0, 0.824), facesBack: false),
+        BMDueMuscle(name: "Lats", detail: "Rested 8 days",
+                    regions: ["lats"],
+                    centre: (0, 1.351), facesBack: true),
+    ]
+
+    /// Shared by both windows so they show the body at one scale. 3.4 makes each window about 0.6
+    /// mesh units wide — the ±0.25 pairs plus a margin either side.
+    fileprivate static let dueZoom: CGFloat = 3.4
+
+    /// `worked`, with the due muscles raised to full so the violet actually shows — a tint on a
+    /// near-zero weight renders as dark as the unworked body around it.
+    private static var dueMap: [String: Float] {
+        var map = worked
+        for muscle in dueMuscles {
+            for region in muscle.regions { map[region] = 1 }
+        }
+        return map
+    }
+
+    private static var dueTints: [String: UIColor] {
+        Dictionary(uniqueKeysWithValues: dueMuscles.flatMap(\.regions).map { ($0, UIColor(BMSpec.due)) })
+    }
+
     private static let due = BMBeat(
         phrase: BMCopy.beatDue,
         accent: BMSpec.worked,
-        weights: worked,
+        weights: dueMap,
         figureTint: BMSpec.worked,
+        regionTints: dueTints,
         figureLabel: "WORKED",
         tag: nil,
-        content: .chips([
-            BMChip(exercise: Exercise.squatsId, name: "Squats", detail: "6 days ago"),
-            BMChip(exercise: Exercise.deadliftsId, name: "Deadlifts", detail: "8 days ago"),
-        ])
+        content: .due(dueMuscles)
     )
 
-    // MARK: 3 — when to push
+    // MARK: (unused) — when to push
+    //
+    // FOLDED INTO `base` on 2026-12-10 — its figure and card now live there. Kept so it can be put
+    // back in `all` as a panel of its own.
 
     /// ONE LIFT, AND A BIG ONE. The state shows a Smart Session's real output — the set ladder,
     /// the reason, the tier bar — and three of those stacked is a table. Deadlifts also lights
@@ -2187,6 +2702,74 @@ private struct BMLiftChip: View {
     }
 }
 
+/// A gap on the COMMON GAPS panel: what to call it, and every region it lights.
+private struct BMGap: Identifiable {
+    let name: String
+    let regions: [String]
+    var id: String { name }
+}
+
+// MARK: Suggestion card
+
+/// One lift, suggested: icon, name, and what it fills. Deliberately not dressed as a control —
+/// nothing on the hero takes a tap, and the subscribe button is the only action on the screen.
+private struct BMSuggestionCard: View {
+    let exercise: UUID
+    let gapCount: Int
+
+    private var template: (name: String, icon: String) {
+        let t = Exercise.builtInTemplates.first { $0.id == exercise }
+        return (t?.name ?? "", t?.icon ?? "LiftTheBullIcon")
+    }
+
+    private var fills: String {
+        gapCount == 3 ? "Fills all three" : "Fills \(gapCount)"
+    }
+
+    var body: some View {
+        HStack(spacing: 7) {
+            // TALL, BECAUSE THE ICON IS. The Farmer's Carries art is a standing figure on a square
+            // canvas, filling its height but only ~68% of its width. Drawn at 36 square (42 was
+            // too big for the card), the figure is 36 tall and ~25 wide; the negative padding
+            // gives back the canvas's empty sides so it does not push the text away.
+            Image(template.icon)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 36, height: 36)
+                .padding(.horizontal, -5)
+                .foregroundStyle(.white)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(template.name)
+                    .font(.interSemiBold(size: 13.5))
+                    .foregroundStyle(.white)
+                Text(fills)
+                    .font(.inter(size: 11.5))
+                    .foregroundStyle(MuscleGap.gapTint)
+            }
+            // 0.75 so "Farmer's Carries" holds one line in the narrow column of a 375pt phone.
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+
+            Spacer(minLength: 0)
+
+            // NO PLUS BUTTON (2026-12-11). A filled teal plus read as tappable — which was the
+            // idea — and so competed with the subscribe button for the one tap this screen wants.
+            // The card now presents the lift without offering an action.
+        }
+        .padding(.horizontal, 8)
+        // 8 above and below the 36pt icon: 52 tall, with air around the figure.
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(BMSpec.chipFill)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12)
+            .strokeBorder(MuscleGap.gapTint.opacity(0.45), lineWidth: 1))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Suggested lift: \(template.name). \(fills).")
+    }
+}
+
 // MARK: Session card
 
 /// The third state's card — a Smart Session's actual output for one lift.
@@ -2225,11 +2808,14 @@ private struct BMSessionCard: View {
                 }
             }
 
-            Text("Go for a new best.")
+            // "You're ready for a new best." (2026-12-11), after "Go for a new best." and "Your
+            // training says you're ready." One line on purpose, allowed to shrink to 0.75 on
+            // narrow phones, so the card's height — and the clearance over the chevron — holds.
+            Text("You\u{2019}re ready for a new best.")
                 .font(.system(size: 12))
                 .foregroundStyle(BMSpec.sessionLine)
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                .minimumScaleFactor(0.75)
 
             HStack(spacing: 8) {
                 Text("ADVANCED")
@@ -2257,7 +2843,7 @@ private struct BMSessionCard: View {
         .overlay(RoundedRectangle(cornerRadius: 12)
             .strokeBorder(BMSpec.chipBorder, lineWidth: 1))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Smart Session. Deadlifts, four sets, go for a new best. "
+        .accessibilityLabel("Smart Session. Deadlifts, four sets. You\u{2019}re ready for a new best. "
                             + "Advanced tier, 86 percent.")
     }
 }
@@ -2324,7 +2910,7 @@ private struct BMSmartSessionCard: View {
     ///
     /// The hinge and the presses sit high, the pull is cold — which is what makes "Deadlifts, ready
     /// for a new best" and a dark back the same statement.
-    private static var trainedWeights: [String: Float] {
+    static var trainedWeights: [String: Float] {  // not private: `BodyMapFigureCapture` reuses it
         MuscleActivation.regionWeights(heat: [
             Exercise.deadliftsId: 0.9,
             Exercise.benchPressId: 0.8,
@@ -3053,5 +3639,101 @@ private struct BMPriceAnchor: View {
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - Figure capture (developer)
+
+/// The paywall's two figure states, full screen, with no labels and no chrome — reference art
+/// for the marketing repo, alongside the welcome screen's `Figure — Capture`. Opened from More's
+/// developer section; tap anywhere to dismiss.
+///
+/// SAME DATA AS THE PAYWALL, NOT A COPY OF IT. Coverage is the five strength-tier lifts through
+/// `coverageWeights`, the reading the old gold five-lift panel drew; Trained is
+/// `BMSmartSessionCard.trainedWeights` itself, so a change to the session card's body moves this
+/// one too.
+enum BodyMapFigureCaptureState: String, Identifiable {
+    case coverage
+    case trained
+
+    var id: String { rawValue }
+}
+
+struct BodyMapFigureCapture: View {
+    let state: BodyMapFigureCaptureState
+
+    // CAPTURE-ONLY ADJUSTMENTS to the coverage reading. None of this touches the paywall or the
+    // Body tab; it is art direction for a still image, not a change to what the data says.
+
+    /// Brightens the whole coverage figure: each region's perceptual level is raised to this
+    /// power, which lifts the mid-lit muscles most and leaves full-strength ones at 1. 1 is the
+    /// paywall's own brightness; lower is brighter.
+    private static let coverageGamma = 0.8
+
+    /// Regions lifted to a perceptual floor, applied AFTER the brightening so a floor is exactly
+    /// the level it says.
+    ///
+    /// CORE: the five lifts only reach it as stabilisers (about 0.2–0.27), which left the
+    /// midsection near-dark on an otherwise lit torso.
+    /// CALVES: only Squats touches them at all (soleus 0.17), so the lower legs ended in grey;
+    /// a lighter floor than the core, since they are the least-worked of the two.
+    private static let floors: [(regions: [String], level: Double)] = [
+        (["upperAbs", "lowerAbs", "obliques"], 0.42),
+        (["innerCalf", "outerCalf", "soleus"], 0.30),
+    ]
+
+    /// Linear -> perceptual, the inverse of `BMSpec.linear`.
+    private static func perceptual(_ linear: Float) -> Double {
+        let c = Double(min(max(linear, 0), 1))
+        return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055
+    }
+
+    private var weights: [String: Float] {
+        switch state {
+        case .coverage:
+            var out = MuscleActivation.coverageWeights(exerciseIds: MuscleActivation.defaultCoverageSelection)
+                .mapValues { BMSpec.linear(pow(Self.perceptual($0), Self.coverageGamma)) }
+            for (regions, level) in Self.floors {
+                let floor = BMSpec.linear(level)
+                for id in regions { out[id] = max(out[id] ?? 0, floor) }
+            }
+            return out
+        case .trained:
+            return BMSmartSessionCard.trainedWeights
+        }
+    }
+
+    private var tint: Color {
+        switch state {
+        case .coverage: BMSpec.gold
+        case .trained: BMSpec.worked
+        }
+    }
+
+    /// Each state's own softness on the paywall: the hero's 0.45 for coverage, the session
+    /// card's 0.12 for trained.
+    private var softness: Float {
+        state == .coverage ? 0.45 : 0.12
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black
+            // The package fits the figure to whichever of width or height binds first, so it is
+            // handed the whole screen — the same approach as `WelcomeViewV2`'s capture mode.
+            BullMuscleMapView(
+                highlight: .weights(weights),
+                softness: softness,
+                angle: 0,
+                lockTilt: true,
+                shade: 0.60,
+                background: .black,
+                tint: UIColor(tint),
+                autoRotate: false
+            )
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+        .ignoresSafeArea()
     }
 }

@@ -27,6 +27,9 @@ class PurchaseService: ObservableObject {
     /// also dedupes by parameter set on its side.
     private var loggedTransactionIds = Set<UInt64>()
 
+    /// Listener transactions older than this are treated as replays, not purchases.
+    private static let replayCutoff: TimeInterval = 24 * 60 * 60
+
     private init() {}
 
     /// The paywall design on screen when a purchase was started, and how far the reader had
@@ -86,6 +89,17 @@ class PurchaseService: ObservableObject {
     /// the event, so renewal behaviour stays analysable without corrupting ad spend.
     private func logPurchaseIfNew(transaction: Transaction, userInitiated: Bool) {
         guard loggedTransactionIds.insert(transaction.id).inserted else { return }
+
+        // A REPLAY IS NOT A PURCHASE. On a fresh install StoreKit re-delivers the account's
+        // existing transaction through `Transaction.updates`, and `loggedTransactionIds` is
+        // in-memory, so every reinstall logged "Purchase Completed" again — seen on a production
+        // account firing one 1 s after Application Installed for a renewal from months earlier.
+        // The age of the transaction is the only signal that survives a reinstall. Revenue truth
+        // is the backend's `subscription-events`, so a genuine renewal delivered more than a day
+        // late costing its Amplitude event is the cheaper error.
+        if !userInitiated, transaction.purchaseDate < Date().addingTimeInterval(-Self.replayCutoff) {
+            return
+        }
 
         // THE ONE THING THAT CAN CHANGE TRIAL ELIGIBILITY, and the reason caching it is safe.
         // This is the choke point every transaction passes through — direct purchases and the

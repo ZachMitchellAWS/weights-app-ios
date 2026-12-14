@@ -18,6 +18,8 @@ enum MoreDestination: Hashable {
     /// of the Analytics tab. Promoted to an entry of its own: it is a destination people look for
     /// by name, not a mode of the analytics feed.
     case history
+    /// What a subscriber has — opened from the member card at the top of the tab.
+    case premium
 }
 
 struct MoreView: View {
@@ -55,6 +57,13 @@ struct MoreView: View {
     @AppStorage("setsWidgetStyle") private var setsWidgetStyleRaw = SetsWidgetStyle.verticalRows.rawValue
 
     @State private var showDataPopulatedAlert = false
+    // Showcase Year seed (`ShowcaseYearSeeder`): confirm → run → result, or a refusal on a used account.
+    @State private var showShowcaseConfirm = false
+    @State private var isSeedingShowcase = false
+    @State private var showcaseStatus = ""
+    @State private var showcaseResultTitle = ""
+    @State private var showcaseResultMessage = ""
+    @State private var showShowcaseResult = false
     @State private var showTodayDataPopulatedAlert = false
     @State private var showUserPropertiesAlert = false
     @State private var showDeleteConfirmation = false
@@ -86,6 +95,8 @@ struct MoreView: View {
     @State private var showBodyMapPaywall = false
     @State private var showLegacyWelcomePreview = false
     @State private var showFigureCapture = false
+    /// The paywall's figure states, full screen — see `BodyMapFigureCapture`.
+    @State private var figureCaptureState: BodyMapFigureCaptureState?
     @State private var showGapViewports = false
     /// Which retired onboarding step is being previewed, if any. `Identifiable`, so the sheet
     /// rebuilds when the selection changes rather than reusing the first one opened.
@@ -94,6 +105,8 @@ struct MoreView: View {
     /// is the real More-tab header CTA and now opens the intro-offer screen.
     @State private var showCarouselPreview = false
     @State private var showPricingDebug = false
+    /// Every post-onboarding paywall that has shipped, with its conversion. See `PaywallHistoryView`.
+    @State private var showPaywallHistory = false
     @State private var showExerciseIcons = false
     @State private var showAlertPreviews = false
     @State private var showTierJourneyIntro = false
@@ -122,6 +135,7 @@ struct MoreView: View {
     @State private var showAPIValidation = false
     /// The muscle-involvement studio — see `MuscleInvolvementStudio` for why it exists.
     @State private var showMuscleStudio = false
+    @State private var showModelViewer = false
     /// The lift-detail screen on invented data — see `LiftDetailDevPreview`.
     @State private var showLiftDetailPreview = false
     /// The set-plan detail on invented data — see `ActiveSetPlanDetailDevPreview`. The real screen
@@ -283,6 +297,8 @@ struct MoreView: View {
                             selectedTab: $selectedTab,
                             weightUnit: userProperties.preferredWeightUnit
                         )
+                    case .premium:
+                        PremiumMembershipView(memberSince: premiumMemberSince(entitlementRecords))
                     }
                 }
         }
@@ -299,47 +315,13 @@ struct MoreView: View {
                 // Branding Header
                 Section {
                     if isPremium {
-                        // THE SUBSCRIBER'S VERSION IS UNCHANGED. `MorePremiumCard` sells
-                        // something they already have; this keeps the badge-and-name row they
-                        // have always seen. It is also not a button — there is nothing to open.
-                        HStack(spacing: 16) {
-                            Image("LiftTheBullIcon")
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 60, height: 60)
-                                .foregroundStyle(Color.appLogoColor)
-
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Premium")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .textCase(.uppercase)
-                                    .tracking(2)
-                                    .foregroundStyle(Color.appAccent)
-                                    .padding(.horizontal, 16)
-                                    .padding(.vertical, 4)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 6)
-                                            .strokeBorder(Color.appAccent, lineWidth: 1)
-                                    )
-
-                                Text("Lift the Bull")
-                                    .font(.bebasNeue(size: 28))
-                                    .foregroundStyle(.white)
-                            }
-
-                            Spacer()
+                        // THE SAME CARD, MEMBER STYLE. Bull, horns and every dimension are the free
+                        // card's; only the words change, and it opens the benefits page rather than
+                        // the paywall. Insets match the free card's for the same reason — see below.
+                        MorePremiumCard(style: .member(since: premiumMemberSince(entitlementRecords))) {
+                            navigationPath.append(MoreDestination.premium)
                         }
-                        .padding(.vertical, 12)
-                        .padding(.horizontal, 16)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12)
-                                .fill(Color(white: 0.12))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12)
-                                .strokeBorder(Color.appLogoColor.opacity(0.5), lineWidth: 1.5)
-                        )
-                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 0))
                         .listRowBackground(Color.clear)
                     } else {
                         MorePremiumCard { showUpsellPreview = true }
@@ -813,6 +795,9 @@ struct MoreView: View {
             .sheet(isPresented: $showPricingDebug) {
                 PricingDebugView()
             }
+            .fullScreenCover(isPresented: $showPaywallHistory) {
+                PaywallHistoryView()
+            }
             .fullScreenCover(isPresented: $showCarouselPreview) {
                 UpsellView(source: SubscriptionConfig.UpsellSource.moreTab) { _ in
                     showCarouselPreview = false
@@ -880,6 +865,15 @@ struct MoreView: View {
                 }
                 .statusBarHidden()
             }
+            .fullScreenCover(item: $figureCaptureState) { state in
+                ZStack {
+                    BodyMapFigureCapture(state: state)
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { figureCaptureState = nil }
+                }
+                .statusBarHidden()
+            }
             .fullScreenCover(isPresented: $showLegacyWelcomePreview) {
                 // `onContinue` just dismisses here. In the real flow it advances onboarding; there
                 // is nothing to advance to from the More tab.
@@ -910,6 +904,9 @@ struct MoreView: View {
             .fullScreenCover(isPresented: $showMuscleStudio) {
                 MuscleInvolvementStudio()
             }
+            .fullScreenCover(isPresented: $showModelViewer) {
+                ExerciseModelViewer()
+            }
             // Reads nothing from the store, so it looks identical on a fresh install — which is
             // what makes it a screenshot surface as well as a layout check.
             .fullScreenCover(isPresented: $showLiftDetailPreview) {
@@ -939,6 +936,17 @@ struct MoreView: View {
             }
             .fullScreenCover(isPresented: $showProgressCardUpsell) {
                 PremiumPaywall(source: .lockedProgressCard) { _ in showProgressCardUpsell = false }
+            }
+            .alert("Populate Showcase Year?", isPresented: $showShowcaseConfirm) {
+                Button("Cancel", role: .cancel) { }
+                Button("Populate") { Task { await runShowcaseSeed() } }
+            } message: {
+                Text("Writes a year of training for a 180 lb man to this device and the staging backend: about 3,000 sets, ending one set short of an Advanced milestone (Overhead Press) and the Advanced Strength Tier (Bench). Nothing in the last 16 days, so every muscle reads as due. Run it once, on a fresh account.")
+            }
+            .alert(showcaseResultTitle, isPresented: $showShowcaseResult) {
+                Button("OK") { }
+            } message: {
+                Text(showcaseResultMessage)
             }
             .alert("Data Populated", isPresented: $showDataPopulatedAlert) {
                 Button("OK") { }
@@ -1180,6 +1188,32 @@ struct MoreView: View {
                                 .font(.subheadline)
                                 .foregroundStyle(.white.opacity(0.5))
 
+                            // A year of training ending one set short of an on-camera Advanced
+                            // unlock. Fresh accounts only — see `ShowcaseYearSeeder`.
+                            Button {
+                                startShowcaseSeed()
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Populate Showcase Year (Advanced unlock)")
+                                            .foregroundStyle(.primary)
+                                        if isSeedingShowcase {
+                                            Text(showcaseStatus)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                    if isSeedingShowcase {
+                                        ProgressView()
+                                    } else {
+                                        Image(systemName: "film")
+                                            .foregroundStyle(Color.appAccent)
+                                    }
+                                }
+                            }
+                            .disabled(isSeedingShowcase)
+
                             Button {
                                 Task {
                                     await populateSimulatedData()
@@ -1353,10 +1387,37 @@ struct MoreView: View {
                                 }
                             }
 
+                            // Full-screen, rotating figure for one exercise; controls hidden.
+                            Button {
+                                showModelViewer = true
+                            } label: {
+                                HStack {
+                                    Text("3D Model Viewer")
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "rotate.3d")
+                                        .foregroundStyle(Color.appAccent)
+                                }
+                            }
+
                             // MARK: Flows & Previews
                             Text("Flows & Previews")
                                 .font(.subheadline)
                                 .foregroundStyle(.white.opacity(0.5))
+
+                            // One screen for every post-onboarding paywall that has shipped: dates,
+                            // conversion, what ran, and today's copy of the view.
+                            Button {
+                                showPaywallHistory = true
+                            } label: {
+                                HStack {
+                                    Text("Paywall History")
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "clock.arrow.circlepath")
+                                        .foregroundStyle(Color.appAccent)
+                                }
+                            }
 
                             Button {
                                 UserDefaults.standard.set(false, forKey: "hasSeenOnboardingTutorial")
@@ -1463,6 +1524,21 @@ struct MoreView: View {
                                 }
                             }
 
+                            // Reproduces the production account's five Intermediate e1RMs so the
+                            // Lift-tab wrap can be seen on a staging build — see
+                            // `populateTierWrapRepro`.
+                            Button {
+                                populateTierWrapRepro()
+                            } label: {
+                                HStack {
+                                    Text("Tier Wrap Repro (456.5 deadlift)")
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "text.badge.xmark")
+                                        .foregroundStyle(Color.appAccent)
+                                }
+                            }
+
                             // Hands the Body Map's one free look back. Install-scoped by design
                             // (see `BodyMapAccess`), so without this the only way to see the
                             // preview a second time is to delete the app.
@@ -1506,6 +1582,32 @@ struct MoreView: View {
                             } label: {
                                 HStack {
                                     Text("Figure — Capture (no chrome)")
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "camera.viewfinder")
+                                        .foregroundStyle(Color.appAccent)
+                                }
+                            }
+
+                            // The paywall's two figure states, the same way: full screen, no
+                            // labels, tap to dismiss. See `BodyMapFigureCapture`.
+                            Button {
+                                figureCaptureState = .coverage
+                            } label: {
+                                HStack {
+                                    Text("Figure — Five-Lift Coverage")
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "camera.viewfinder")
+                                        .foregroundStyle(Color.appAccent)
+                                }
+                            }
+
+                            Button {
+                                figureCaptureState = .trained
+                            } label: {
+                                HStack {
+                                    Text("Figure — Trained (paywall session)")
                                         .foregroundStyle(.primary)
                                     Spacer()
                                     Image(systemName: "camera.viewfinder")
@@ -2308,6 +2410,56 @@ struct MoreView: View {
         showCopiedToast("Screenshot data populated")
     }
 
+    /// Reproduces the production account's Lift-tab numbers, for the e1RM text-wrap bug.
+    ///
+    /// NOT A COPY OF THE ACCOUNT, and deliberately not. That account holds 1,644 sets and 1,440
+    /// live e1RM rows; none of it matters to a text-wrap bug. What the widget renders is
+    /// `currentE1RMLocalCache` and the tier that resolves from it, so one set and one e1RM row per
+    /// fundamental is the whole repro.
+    ///
+    /// VALUES READ FROM PRODUCTION on 2026-12-09 for the `b8eb5889` account, filtered to
+    /// `deleted != true`. That filter is the difference between a faithful repro and nonsense: the
+    /// unfiltered table still holds soft-deleted rows up to 1013lb, and reading it raw reports a
+    /// 533lb deadlift instead of the 456.5 the app actually shows.
+    ///
+    /// ALL FIVE ARE INTERMEDIATE at 235lb — checked against `StrengthTierData.thresholds`, from 59%
+    /// through the band (Deadlifts) to 97% (Barbell Rows). So the tier WORD is constant across the
+    /// five, which already rules it out as the sole cause: on-device, Deadlifts and Bench Press wrap
+    /// while Squats, Barbell Rows and Overhead Press do not.
+    private func populateTierWrapRepro() {
+        let props = userProperties
+        props.bodyweight = 235
+        props.biologicalSex = "male"
+
+        // EXACT, NOT ROUNDED. The digit count and the decimal are the thing under test, so a
+        // tidied-up 456 or 457 would be a different bug report.
+        let targets: [(name: String, e1rm: Double)] = [
+            ("Deadlifts",      456.50),
+            ("Squats",         379.17),
+            ("Bench Press",    306.00),
+            ("Overhead Press", 176.55),
+            ("Barbell Rows",   233.33),
+        ]
+
+        // Three days back, so every lift sits at the same point on the recency ramp and no lift
+        // reads as Worked — one fewer difference between the five while comparing their layout.
+        let date = Calendar.current.date(byAdding: .day, value: -3, to: Date()) ?? Date()
+
+        for target in targets {
+            guard let exercise = exercises.first(where: { $0.name == target.name }) else { continue }
+            write(exercise: exercise, e1rm: target.e1rm, at: date, reps: 3)
+
+            // ASSIGNED, NOT MAXED — the one place this departs from `write`. `write` keeps a running
+            // max, which is right for a generator building a history; here it would let whatever the
+            // signed-in account already had win and silently produce a different number than the one
+            // being reproduced.
+            exercise.currentE1RMLocalCache = target.e1rm
+        }
+
+        try? modelContext.save()
+        showCopiedToast("Tier wrap repro populated")
+    }
+
     /// One set and its running-max e1RM row, at a given date.
     ///
     /// THE WEIGHT IS SOLVED BACKWARDS FROM THE TARGET, so the set row and the e1RM beside it
@@ -2547,6 +2699,49 @@ struct MoreView: View {
         }
 
         isPopulating28Days = false
+    }
+
+    // MARK: - Showcase Year
+
+    /// Refuses on an account that already has sets: the seed has no clearing step, and a device-only
+    /// delete would be undone by the next full sync merging the backend's rows back in.
+    private func startShowcaseSeed() {
+        let existing = (try? modelContext.fetchCount(FetchDescriptor<LiftSet>(predicate: #Predicate { !$0.deleted }))) ?? 0
+        if existing > 0 {
+            showcaseResultTitle = "Use a Fresh Account"
+            showcaseResultMessage = "This account already has \(existing) sets. The showcase needs a brand-new staging account so its history isn't mixed with old test data. Sign up with a new address, finish onboarding, then run this."
+            showShowcaseResult = true
+            return
+        }
+        showShowcaseConfirm = true
+    }
+
+    private func runShowcaseSeed() async {
+        isSeedingShowcase = true
+        showcaseStatus = "Starting…"
+        defer { isSeedingShowcase = false }
+        do {
+            let summary = try await ShowcaseYearSeeder.run(context: modelContext, userProperties: userProperties) { status in
+                showcaseStatus = status
+            }
+            let lifts = summary.latest
+                .map { "\($0.name): \(String(format: "%.1f", $0.e1rm))" }
+                .joined(separator: "\n")
+            let takes = ShowcaseYearSeeder.recordingSets
+                .enumerated()
+                .map { "\($0.offset + 1). \($0.element.name) \(Int($0.element.weight)) × \($0.element.reps) → \($0.element.moment)" }
+                .joined(separator: "\n")
+            var message = "\(summary.sets) sets, \(summary.checkins) goal check-ins.\n\nLatest estimated maxes:\n\(lifts)\n\nTo record, on the Lift tab:\n\(takes)"
+            if !summary.problems.isEmpty {
+                message += "\n\n" + summary.problems.joined(separator: "\n")
+            }
+            showcaseResultTitle = summary.problems.isEmpty ? "Showcase Year Ready" : "Showcase Year Written, With Warnings"
+            showcaseResultMessage = message
+        } catch {
+            showcaseResultTitle = "Showcase Year Not Written"
+            showcaseResultMessage = error.localizedDescription
+        }
+        showShowcaseResult = true
     }
 
     // Reproducible RNG for simulated data

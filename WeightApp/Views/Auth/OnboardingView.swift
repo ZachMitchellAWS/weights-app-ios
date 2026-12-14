@@ -1657,6 +1657,96 @@ private struct OnboardingProgressOptions: View {
 
 // MARK: - Screen 4: Milestones That Matter
 
+/// The overall-tier label on the Novice-to-Legend card, as a dial.
+///
+/// WHY A DIAL. The screen's claim is that the tiers are a ladder you climb. A label that cuts from
+/// NOVICE to BEGINNER says the value changed; a strip that slides one notch left, with the next
+/// rung already peeking in from the right and the last one receding on the left, says you moved
+/// UP something that continues. Readers who skip the animation lose nothing — the centred tier is
+/// still the whole answer — but anyone who watches sees where they are on the ladder, not just
+/// which word they are on.
+///
+/// NATURAL WIDTHS, MEASURED. Tier names run from "Elite" to "Intermediate", so a fixed slot per
+/// tier either crops the long ones or pushes the short ones' neighbours out of view. Each label is
+/// measured and the strip is offset to centre the current one exactly; the neighbours then sit a
+/// fixed gap away whatever the names are.
+///
+/// THE DRUM. Off-centre labels are shrunk, faded, and turned away about the vertical axis, and the
+/// row's ends fade out under a mask — so it reads as the face of a wheel rather than as a list
+/// scrolled sideways. Anything two or more notches away is hidden outright; the point is the rungs
+/// either side, not the whole ladder at once (the ladder is a different, flagged-off widget —
+/// `tierProgression`).
+///
+/// THE SPRING OVERRIDES THE CALLER'S EASE. The driver changes the index inside a short
+/// `.easeOut(0.2)`, which is right for the rest of the card and too abrupt for a wheel; the
+/// `.animation(_:value:)` below wins for this subtree.
+private struct TierDial: View {
+    let tiers: [StrengthTier]
+    let index: Int
+
+    @State private var widths: [Int: CGFloat] = [:]
+    private let spacing: CGFloat = 26
+
+    var body: some View {
+        GeometryReader { geo in
+            HStack(spacing: spacing) {
+                ForEach(Array(tiers.enumerated()), id: \.offset) { i, tier in
+                    let distance = Double(i - index)
+
+                    HStack(spacing: 8) {
+                        Image(tier.icon)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 24, height: 24)
+                            .foregroundStyle(tier.color)
+
+                        Text(tier.title)
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(tier.color)
+                            .lineLimit(1)
+                    }
+                    .fixedSize()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { widths[i] = $0 }
+                    .scaleEffect(i == index ? 1 : 0.8)
+                    .rotation3DEffect(
+                        .degrees(max(-70, min(70, distance * 38))),
+                        axis: (x: 0, y: 1, z: 0),
+                        perspective: 0.6
+                    )
+                    .opacity(i == index ? 1 : (abs(distance) == 1 ? 0.38 : 0))
+                }
+            }
+            .fixedSize()
+            .offset(x: geo.size.width / 2 - centreOfCurrent)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .leading)
+        }
+        .frame(height: 32)
+        // Fades the wheel's ends so neighbours dissolve into the card rather than being cut by it.
+        .mask(
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .black, location: 0.24),
+                    .init(color: .black, location: 0.76),
+                    .init(color: .clear, location: 1),
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        )
+        .animation(.spring(response: 0.6, dampingFraction: 0.8), value: index)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Strength tier, \(tiers[index].title)")
+    }
+
+    /// Distance from the strip's leading edge to the middle of the current label.
+    private var centreOfCurrent: CGFloat {
+        var x: CGFloat = 0
+        for i in 0..<index { x += (widths[i] ?? 0) + spacing }
+        return x + (widths[index] ?? 0) / 2
+    }
+}
+
 private struct OnboardingMilestonesConcept: View {
     var onAnimationComplete: (() -> Void)?
 
@@ -1665,14 +1755,6 @@ private struct OnboardingMilestonesConcept: View {
 
     private let startE1RMs = [135, 115, 95, 85, 65]
     private let e1rmIncrements = [40, 35, 25, 20, 15]
-
-    private let roundOrders: [[Int]] = [
-        [2, 0, 4, 1, 3],
-        [1, 3, 0, 4, 2],
-        [4, 2, 3, 0, 1],
-        [0, 1, 2, 3, 4],
-        [3, 4, 1, 2, 0],
-    ]
 
     @State private var exerciseTiers: [Int] = [0, 0, 0, 0, 0]
     @State private var exerciseProgress: [CGFloat] = [0, 0, 0, 0, 0]
@@ -1754,17 +1836,9 @@ private struct OnboardingMilestonesConcept: View {
                         .foregroundStyle(.white.opacity(0.5))
                         .tracking(1.5)
 
-                    HStack(spacing: 8) {
-                        Image(tiers[overallTierIndex].icon)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 24, height: 24)
-                            .foregroundStyle(tiers[overallTierIndex].color)
-
-                        Text(tiers[overallTierIndex].title)
-                            .font(.title2.weight(.bold))
-                            .foregroundStyle(tiers[overallTierIndex].color)
-                    }
+                    // A DIAL, NOT A SWAP. The label used to cut from one tier to the next, which
+                    // read as a value changing rather than as a step up a ladder. See `TierDial`.
+                    TierDial(tiers: tiers, index: overallTierIndex)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
@@ -1836,26 +1910,26 @@ private struct OnboardingMilestonesConcept: View {
         let tierIndex = exerciseTiers[i]
         let achievedTier = tiers[tierIndex]
         let isInProgress = exerciseProgress[i] > 0
-        let displayColor = isInProgress ? tiers[min(tierIndex + 1, 5)].color : achievedTier.color
+        // The tier the lift is IN, throughout — including while it fills toward the next one.
+        // The next tier's colour arrives when the ring completes, so the change is the event.
+        let displayColor = achievedTier.color
 
         VStack(spacing: 8) {
             // Milestone circle
             ZStack {
                 if isInProgress {
-                    // In-progress: background ring + progress arc
-                    let nextColor = tiers[min(tierIndex + 1, 5)].color
-
+                    // In-progress: background ring + progress arc, in the CURRENT tier's colour.
                     Circle()
-                        .stroke(nextColor.opacity(0.25), lineWidth: 2.5)
+                        .stroke(achievedTier.color.opacity(0.25), lineWidth: 2.5)
                         .frame(width: badgeSize, height: badgeSize)
 
                     Circle()
                         .trim(from: 0, to: exerciseProgress[i])
-                        .stroke(nextColor.opacity(0.7), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                        .stroke(achievedTier.color.opacity(0.7), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                         .frame(width: badgeSize, height: badgeSize)
                         .rotationEffect(.degrees(-90))
                 } else {
-                    // Achieved: filled circle + stroke + icon
+                    // Achieved: filled circle + stroke
                     Circle()
                         .fill(achievedTier.color.opacity(0.2))
                         .frame(width: badgeSize, height: badgeSize)
@@ -1863,18 +1937,21 @@ private struct OnboardingMilestonesConcept: View {
                     Circle()
                         .stroke(achievedTier.color.opacity(0.7), lineWidth: 2.5)
                         .frame(width: badgeSize, height: badgeSize)
+                }
 
-                    if tierIndex == 5 {
-                        Image(systemName: "crown.fill")
-                            .font(.system(size: 22, weight: .bold))
-                            .foregroundStyle(achievedTier.color)
-                    } else {
-                        Image(exercises[i].icon)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 26, height: 26)
-                            .foregroundStyle(achievedTier.color)
-                    }
+                // THE ICON STAYS THROUGH THE FILL. It used to drop out while the ring was filling,
+                // so five empty rings at once read as five things loading rather than five lifts
+                // climbing. In the tier it already holds until the ring completes.
+                if tierIndex == 5 {
+                    Image(systemName: "crown.fill")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(achievedTier.color)
+                } else {
+                    Image(exercises[i].icon)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 26, height: 26)
+                        .foregroundStyle(achievedTier.color)
                 }
             }
             .frame(width: badgeSize, height: badgeSize)
@@ -1892,7 +1969,8 @@ private struct OnboardingMilestonesConcept: View {
         switch name {
         case "Overhead Press": return "OHP"
         case "Bench Press": return "Bench"
-        case "Barbell Rows": return "Row"
+        // Plural, like its neighbours — "Squats" and "Deadlifts" pass through unshortened.
+        case "Barbell Rows": return "Rows"
         default: return name
         }
     }
@@ -1913,50 +1991,53 @@ private struct OnboardingMilestonesConcept: View {
             // every other screen's, and the rounds below may take as long as they like.
             onAnimationComplete?()
 
+            // ALL FIVE TOGETHER, each round. Lifts do not climb one at a time — the overall tier
+            // is the lowest of the five, and it moves when they all have — so the rings fill in
+            // unison and the dial turns as they land.
+            //
+            // PACE. One-at-a-time ran 5 × (8 × 75ms fill + 50 + 150) + 200 ≈ 4.2s a round. Halving
+            // that (2.1s) felt rushed, so every beat is 1.5× that: 30 × 85ms fill + 75 + 225 + 300
+            // ≈ 3.15s a round, about 16s for the whole climb.
             for round in 0..<5 {
                 guard !Task.isCancelled else { return }
-                let order = roundOrders[round]
 
-                // `.enumerated()` only existed to spot the first exercise of the first round and
-                // unlock Continue there; that now happens before this loop starts.
-                for exerciseIndex in order {
+                let fromE1RMs = exerciseE1RMs
+                let targetE1RMs = (0..<5).map { startE1RMs[$0] + e1rmIncrements[$0] * (round + 1) }
+                let steps = 30
+                let stepDuration: UInt64 = 85
+
+                for step in 1...steps {
                     guard !Task.isCancelled else { return }
-
-                    let targetE1RM = startE1RMs[exerciseIndex] + e1rmIncrements[exerciseIndex] * (round + 1)
-                    let currentE1RMLocalCache = exerciseE1RMs[exerciseIndex]
-                    let steps = 8
-                    let stepDuration: UInt64 = 75
-
-                    // Animate progress ring and e1RM simultaneously
-                    for step in 1...steps {
-                        guard !Task.isCancelled else { return }
-                        try? await Task.sleep(for: .milliseconds(stepDuration))
-                        let fraction = CGFloat(step) / CGFloat(steps)
-                        let interpolatedE1RM = currentE1RMLocalCache + Int(Double(targetE1RM - currentE1RMLocalCache) * Double(fraction))
-                        withAnimation(.easeOut(duration: 0.15)) {
-                            exerciseProgress[exerciseIndex] = fraction
-                            exerciseE1RMs[exerciseIndex] = interpolatedE1RM
+                    try? await Task.sleep(for: .milliseconds(stepDuration))
+                    let fraction = CGFloat(step) / CGFloat(steps)
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        for i in 0..<5 {
+                            exerciseProgress[i] = fraction
+                            exerciseE1RMs[i] = fromE1RMs[i]
+                                + Int(Double(targetE1RMs[i] - fromE1RMs[i]) * Double(fraction))
                         }
                     }
-
-                    // Complete: advance tier, reset progress
-                    try? await Task.sleep(for: .milliseconds(50))
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        exerciseTiers[exerciseIndex] += 1
-                        exerciseProgress[exerciseIndex] = 0
-                    }
-
-                    // Pause between exercises
-                    try? await Task.sleep(for: .milliseconds(150))
                 }
 
-                // Advance overall tier after all exercises in this round complete
+                // Complete: every lift advances a tier at once, rings reset.
+                try? await Task.sleep(for: .milliseconds(75))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.2)) {
+                    for i in 0..<5 {
+                        exerciseTiers[i] += 1
+                        exerciseProgress[i] = 0
+                    }
+                }
+
+                try? await Task.sleep(for: .milliseconds(225))
+
+                // Advance overall tier now that all five have landed
                 withAnimation(.easeOut(duration: 0.2)) {
                     overallTierIndex = exerciseTiers.min() ?? 0
                 }
 
                 // Pause between rounds
-                try? await Task.sleep(for: .milliseconds(200))
+                try? await Task.sleep(for: .milliseconds(300))
             }
 
             withAnimation(.easeOut(duration: 0.3)) {

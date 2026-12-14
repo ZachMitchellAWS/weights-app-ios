@@ -116,6 +116,14 @@ final class YourLiftsOrder: ObservableObject {
         persist()
     }
 
+    /// Replace the whole arrangement for one group. For seeding (`ShowcaseYearSeeder`), not the
+    /// drag gesture: it does not enforce `lockedPrefix`, so the caller must put the five
+    /// strength-tier lifts first itself.
+    func setOrder(groupId: UUID, ids: [UUID]) {
+        stored[groupId.uuidString] = ids
+        persist()
+    }
+
     /// Forget the arrangement for one group, so the default rule applies again.
     func reset(groupId: UUID) {
         stored[groupId.uuidString] = nil

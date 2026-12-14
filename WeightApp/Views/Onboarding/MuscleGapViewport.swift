@@ -166,13 +166,48 @@ struct MuscleGapViewport: View {
     let gap: MuscleGap
     var side: CGFloat = 112
 
+    var body: some View {
+        MuscleRegionViewport(
+            // The gap's LEADING region. A gap can span three (calves), but a viewport can only
+            // frame one — and the first is the one `centre` was measured from.
+            regions: [gap.regions[0]],
+            centre: gap.centre,
+            facesBack: gap.facesBack,
+            tint: MuscleGap.gapTint,
+            side: side,
+            accessibilityName: "\(gap.shortName), not covered by your lifts"
+        )
+    }
+}
+
+/// A fixed window onto any one region of the figure, lit in any colour.
+///
+/// THE GENERAL FORM OF `MuscleGapViewport`, which now wraps it. Split out when the paywall's
+/// "what's due" panel wanted the same window onto muscles that are not gaps — glutes and mid-back
+/// — in a colour that is not the gap colour. The framing maths is unchanged; only the region,
+/// its measured centre and the tint became parameters.
+///
+/// CENTRES ARE MEASURED, NOT GUESSED — `WeightApp/scripts/measure_region_centres.py` prints them
+/// from the mesh itself.
+struct MuscleRegionViewport: View {
+    /// Lit together. One for most muscles; several when a name covers more than one region —
+    /// "Quads" is three, and lighting one would show a stripe while the label claims the muscle.
+    let regions: [String]
+    /// One side of the region's centre, in mesh coordinates. See the script above.
+    let centre: (x: CGFloat, y: CGFloat)
+    let facesBack: Bool
+    let tint: Color
+    var side: CGFloat = 112
+    var cornerRadius: CGFloat = 14
     /// How much larger than the window the figure is rendered.
     ///
-    /// ONE VALUE FOR EVERY MUSCLE, deliberately. Sizing each viewport so its muscle filled the
+    /// ONE VALUE PER SET OF VIEWPORTS, deliberately. Sizing each viewport so its muscle filled the
     /// frame would draw them all the same size and quietly lie about proportion — the hip flexors
-    /// really are smaller than the calf. A shared zoom keeps the body at one scale across a pair
-    /// of these, which is also what makes them read as two views of one figure.
-    private static let zoom: CGFloat = 4.5
+    /// really are smaller than the calf. A shared zoom keeps the body at one scale across the set,
+    /// which is also what makes them read as views of one figure. 4.5 frames one side of one
+    /// muscle (the gaps); the paywall's "due" pair uses less, to take in both sides of the body.
+    var zoom: CGFloat = 4.5
+    let accessibilityName: String
 
     /// `refit`'s result for a square frame: `max(meshH/2, (meshW/2)/aspect) * 1.02` with the mesh
     /// at 1.0057 x 1.9954 and aspect 1. Hardcoded because this view always renders square — if
@@ -184,36 +219,34 @@ struct MuscleGapViewport: View {
     private static let pivotY: CGFloat = 1.0
 
     var body: some View {
-        let render = side * Self.zoom
+        let render = side * zoom
 
         BullMuscleMapView(
-            // The gap's LEADING region. A gap can span three (calves), but a viewport can only
-            // frame one — and the first is the one `centre` was measured from.
-            highlight: .region(gap.regions[0]),
+            highlight: .weights(Dictionary(uniqueKeysWithValues: regions.map { ($0, Float(1)) })),
             // Low, so the lit region reads as a clean shape rather than bleeding into its
             // neighbours at this magnification.
             softness: 0.08,
-            angle: gap.facesBack ? 180 : 0,
+            angle: facesBack ? 180 : 0,
             lockTilt: true,
             // Darker than the app's usual 0.6: at this crop the unlit body is most of the frame,
             // and it is background, not subject.
             shade: 0.42,
             background: .clear,
-            tint: UIColor(MuscleGap.gapTint),
+            tint: UIColor(tint),
             autoRotate: false
         )
         .frame(width: render, height: render)
         .offset(x: offset.x, y: offset.y)
         .frame(width: side, height: side)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
         .overlay(
-            RoundedRectangle(cornerRadius: 14)
+            RoundedRectangle(cornerRadius: cornerRadius)
                 .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
         )
         // A picture, not a control. The package attaches pan, pinch and tap recognisers to its
         // view unconditionally, so this is the only way to refuse them.
         .allowsHitTesting(false)
-        .accessibilityLabel("\(gap.shortName), not covered by your lifts")
+        .accessibilityLabel(accessibilityName)
     }
 
     /// How far to slide the oversized render so the muscle lands in the middle of the window.
@@ -221,12 +254,12 @@ struct MuscleGapViewport: View {
     /// The camera is orthographic, so this is linear: a world offset from the look-at point maps
     /// to a fixed fraction of the frame, with no perspective to account for.
     private var offset: CGPoint {
-        let render = side * Self.zoom
-        let (cx, cy) = gap.centre
+        let render = side * zoom
+        let (cx, cy) = centre
 
         // Turning the figure around mirrors x — the muscle on the body's right appears on the
         // viewer's left. Miss this and every back-facing viewport frames the wrong arm.
-        let x = gap.facesBack ? -cx : cx
+        let x = facesBack ? -cx : cx
 
         // Normalised against the camera: the orthographic scale IS the world half-height on
         // screen, so dividing by it gives -1...1 across the render frame. The frame is square, so
@@ -234,12 +267,12 @@ struct MuscleGapViewport: View {
         let nx = x / Self.fittedScale
         let ny = (cy - Self.pivotY) / Self.fittedScale
 
-        // MEASURED FROM THE RENDER FRAME'S CENTRE, NOT THE WINDOW'S CORNER — this is what was
-        // wrong. `.frame(width: side, height: side)` CENTRES the oversized child rather than
-        // pinning its top-left, so the muscle already starts at the middle of the window and the
-        // offset only has to undo its distance from the middle of the render. Treating the
-        // window's corner as the origin added half a window of error in both axes, which at this
-        // magnification puts the target outside the frame entirely.
+        // MEASURED FROM THE RENDER FRAME'S CENTRE, NOT THE WINDOW'S CORNER. `.frame(width: side,
+        // height: side)` CENTRES the oversized child rather than pinning its top-left, so the
+        // muscle already starts at the middle of the window and the offset only has to undo its
+        // distance from the middle of the render. Treating the window's corner as the origin added
+        // half a window of error in both axes, which at this magnification puts the target outside
+        // the frame entirely.
         //
         // y is positive-down in SwiftUI and positive-up in the scene, hence the sign flip.
         return CGPoint(x: -render / 2 * nx, y: render / 2 * ny)
