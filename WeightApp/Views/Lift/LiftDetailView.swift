@@ -52,9 +52,10 @@ struct LiftDetailView: View {
     let biologicalSex: BiologicalSex
     var weightUnit: WeightUnit = .lbs
 
-    /// Which window the picker starts on. Three months in the app, so the chart agrees with the
-    /// card it was opened from; the developer preview opens on the year.
-    var initialWindow: HistoryWindow = .threeMonths
+    /// Which window the picker starts on. The year: the detail view is where a lift's whole
+    /// trajectory is worth seeing, and it is the only screen that can show it (its fetch is scoped
+    /// to one exercise, so a year costs little). 1M and 3M are a tap away.
+    var initialWindow: HistoryWindow = .oneYear
     /// Injected history, for the developer preview — see `LiftDetailDevPreview`. Nil in the app,
     /// where the series is fetched from the store.
     ///
@@ -115,8 +116,11 @@ struct LiftDetailView: View {
     /// Two thirds of the circle, so the ring stays a ring rather than a border on the glyph.
     private static let badgeIconSize: CGFloat = 34
     /// Uniform width per badge, wide enough for INTERMEDIATE at full size — 12 caps at 9pt bold
-    /// with 0.4 tracking is about 72pt. Every cell gets it, so the circles are evenly pitched
-    /// rather than pushed around by the length of each tier's name.
+    /// with 0.4 tracking is about 72pt. Every cell is the same width, so the circles are evenly
+    /// pitched rather than pushed around by the length of each tier's name.
+    ///
+    /// NOW ONLY THE FALLBACK before the strip is measured: the live width is a fifth of the strip
+    /// (`milestoneCellWidth`), so five badges fit exactly on opening.
     private static let badgeCellWidth: CGFloat = 74
     /// Half the ring's stroke, rounded up — see the note in `milestonesCard`.
     private static let strokeOverhangSlack: CGFloat = 2
@@ -140,6 +144,9 @@ struct LiftDetailView: View {
     /// ignore the parameter; writing it in `onAppear` instead would fire `task(id:)` twice and
     /// load the wrong window first. Nil simply means "nobody has picked yet".
     @State private var pickedWindow: HistoryWindow?
+    /// The milestones strip's measured width, so the first five badges can be sized to fit it
+    /// exactly. Zero until measured, when `badgeCellWidth` is used.
+    @State private var milestoneStripWidth: CGFloat = 0
     @State private var series: [TrendsCalculator.OneRMDataPoint] = []
 
     /// How far back the chart looks.
@@ -784,7 +791,7 @@ struct LiftDetailView: View {
                     // but the cells were not, so the circles were not.
                     HStack(alignment: .top, spacing: 0) {
                         ForEach(rungs, id: \.1.id) { tier, milestone in
-                            milestoneBadge(milestone, tier: tier)
+                            milestoneBadge(milestone, tier: tier, cellWidth: milestoneCellWidth)
                         }
                     }
                     .padding(.horizontal, Self.cardPadding)
@@ -796,12 +803,23 @@ struct LiftDetailView: View {
                     .padding(.vertical, Self.strokeOverhangSlack)
                 }
                 .padding(.vertical, Self.cardPadding)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { milestoneStripWidth = $0 }
                 .background(
                     RoundedRectangle(cornerRadius: Self.cardRadius)
                         .fill(Self.surface)
                 )
             }
         }
+    }
+
+    /// FIVE ACROSS, EXACTLY, ON OPENING. A fixed 74pt cell put four and a half badges in view on
+    /// most phones, so the strip opened looking mis-scrolled. Dividing the measured width (less the
+    /// equal padding each side) by five makes Novice to Elite fill the card with even margins, and
+    /// Legend waits one swipe to the right. On the widest phones this lands on 74pt anyway; on
+    /// narrower ones the tier names shrink slightly (see `minimumScaleFactor` on the label).
+    private var milestoneCellWidth: CGFloat {
+        guard milestoneStripWidth > 0 else { return Self.badgeCellWidth }
+        return max(Self.badgeSize + 6, (milestoneStripWidth - 2 * Self.cardPadding) / 5)
     }
 
     /// The lift's own icon where the tier is cleared, a progress ring where it is not.
@@ -823,7 +841,8 @@ struct LiftDetailView: View {
     /// arithmetic.
     private func milestoneBadge(
         _ milestone: TrendsCalculator.TierMilestone,
-        tier: StrengthTier
+        tier: StrengthTier,
+        cellWidth: CGFloat
     ) -> some View {
         // The only gap left in this stack is circle-to-name, now that the target label is gone —
         // so it carries the whole separation and 4pt had the word sitting on the ring.
@@ -867,10 +886,12 @@ struct LiftDetailView: View {
                 .tracking(0.4)
                 .foregroundStyle(tier.color)
                 .lineLimit(1)
-                // Only bites at large accessibility sizes; the cell is sized for the longest name.
-                .minimumScaleFactor(0.85)
+                // The cell is a fifth of the strip, which on a 390pt phone is ~66pt against
+                // INTERMEDIATE's ~72 — so this shrinks the longest name a little there, and only
+                // bites otherwise at large accessibility sizes.
+                .minimumScaleFactor(0.8)
         }
-        .frame(width: Self.badgeCellWidth)
+        .frame(width: cellWidth)
     }
 
     private var windowPicker: some View {

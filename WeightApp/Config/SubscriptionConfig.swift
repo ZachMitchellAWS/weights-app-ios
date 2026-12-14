@@ -162,6 +162,10 @@ enum SubscriptionConfig {
         /// separate from each other: three paywall designs now exist side by side and pooling any
         /// two of their dev opens would make both unreadable.
         case bodyMapDevPreview = "body_map_dev_preview"
+        /// Opened from More -> Developer -> Paywall History, for the carousel `UpsellView`. Every
+        /// other design there reuses its own `…DevPreview` case; the carousel had none (its older
+        /// Developer preview reports `.moreTab`), and history opens must not land in a real funnel.
+        case paywallHistoryDevPreview = "paywall_history_dev_preview"
         /// Auto-raised ten seconds after the starting strength tier unlocks, from wherever the
         /// user happens to be. Its own case because it is the only unprompted presentation in
         /// the app — every other source is a tap — so its conversion rate is not comparable to

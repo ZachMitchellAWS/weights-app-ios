@@ -97,7 +97,10 @@
         "adductors": 0.46
       },
       "stabilizer": {
+        "innerCalf": 0.28,
+        "outerCalf": 0.27,
         "obliques": 0.26,
+        "soleus": 0.25,
         "upperGlutes": 0.24,
         "upperAbs": 0.21,
         "centralQuads": 0.19,

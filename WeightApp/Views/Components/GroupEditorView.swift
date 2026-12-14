@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import os
 
 struct GroupEditorView: View {
     let exercises: [Exercise]
@@ -11,7 +12,6 @@ struct GroupEditorView: View {
     private var allGroups: [ExerciseGroup]
 
     @State private var showNewGroupSheet = false
-    @State private var showEditGroupSheet = false
     @State private var editingGroup: ExerciseGroup?
     @State private var showDeleteConfirmation = false
     @State private var groupToDelete: ExerciseGroup?
@@ -152,14 +152,16 @@ struct GroupEditorView: View {
                 createGroup(name: name, exerciseIds: selectedIds)
             }
         }
-        .sheet(isPresented: $showEditGroupSheet) {
-            if let group = editingGroup {
-                GroupFormSheet(
-                    exercises: exercises,
-                    existingGroup: group
-                ) { name, selectedIds in
-                    updateGroup(group, name: name, exerciseIds: selectedIds)
-                }
+        // ITEM-DRIVEN, not `isPresented` + `if let editingGroup`. With the flag, the sheet could
+        // build its content before `editingGroup` had propagated and open blank (seen editing the
+        // active group from the legacy group manager). Presenting from the item makes the group
+        // and the sheet arrive together.
+        .sheet(item: $editingGroup) { group in
+            GroupFormSheet(
+                exercises: exercises,
+                existingGroup: group
+            ) { name, selectedIds in
+                updateGroup(group, name: name, exerciseIds: selectedIds)
             }
         }
         .alert("Delete Group?", isPresented: $showDeleteConfirmation) {
@@ -242,7 +244,6 @@ struct GroupEditorView: View {
                     Button {
                         hapticFeedback.impactOccurred()
                         editingGroup = group
-                        showEditGroupSheet = true
                     } label: {
                         Image(systemName: "pencil")
                             .font(.system(size: 14))
@@ -320,6 +321,7 @@ struct GroupEditorView: View {
     // MARK: - Actions
 
     private func createGroup(name: String, exerciseIds: [UUID]) {
+        SyncLogger.sync.info("createGroup: '\(name)' with \(exerciseIds.count) exercises; \(allGroups.count) groups visible before")
         let nextSortOrder = (allGroups.map(\.sortOrder).max() ?? 0) + 1
         let group = ExerciseGroup(
             name: name,
@@ -328,8 +330,13 @@ struct GroupEditorView: View {
             isCustom: true
         )
         modelContext.insert(group)
+        do {
+            try modelContext.save()
+            SyncLogger.sync.info("createGroup: saved \(group.groupId)")
+        } catch {
+            SyncLogger.sync.error("createGroup: save failed: \(error.localizedDescription)")
+        }
         activeGroupId = group.groupId
-        try? modelContext.save()
         Task { await SyncService.shared.syncGroup(group) }
     }
 
@@ -343,8 +350,10 @@ struct GroupEditorView: View {
 
     private func deleteGroup(_ group: ExerciseGroup) {
         group.deleted = true
+        // Your Lifts, not Strength Tier: since 1.2.0 the Lift tab's home is Your Lifts, and
+        // Strength Tier is a hidden preset with no way back out of it.
         if activeGroupId == group.groupId {
-            activeGroupId = ExerciseGroup.tierExercisesId
+            activeGroupId = ExerciseGroup.yourLiftsId
         }
         try? modelContext.save()
         Task { await SyncService.shared.deleteGroup(group.groupId) }
@@ -445,8 +454,11 @@ struct GroupFormSheet: View {
                         onSave(trimmed, finalIds)
                         dismiss()
                     }
-                    .foregroundStyle(Color.appAccent)
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || selectedExerciseIds.isEmpty)
+                    // DIMMED WHEN DISABLED. An explicit gold foreground overrides the system's
+                    // disabled styling, so a Save with no name or no exercises looked live,
+                    // flashed on tap and did nothing.
+                    .foregroundStyle(canSave ? Color.appAccent : Color.white.opacity(0.3))
+                    .disabled(!canSave)
                 }
             }
             .toolbarColorScheme(.dark, for: .navigationBar)
@@ -460,6 +472,11 @@ struct GroupFormSheet: View {
                 selectedExerciseIds = Set(group.exerciseIds).union(lockedExerciseIds)
             }
         }
+    }
+
+    /// A name and at least one exercise; Save is disabled (and visibly so) otherwise.
+    private var canSave: Bool {
+        !name.trimmingCharacters(in: .whitespaces).isEmpty && !selectedExerciseIds.isEmpty
     }
 
     /// True when this form is editing a group the user may not rename or restructure — Your

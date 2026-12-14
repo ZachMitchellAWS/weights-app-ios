@@ -57,6 +57,13 @@ struct MoreView: View {
     @AppStorage("setsWidgetStyle") private var setsWidgetStyleRaw = SetsWidgetStyle.verticalRows.rawValue
 
     @State private var showDataPopulatedAlert = false
+    // Showcase Year seed (`ShowcaseYearSeeder`): confirm → run → result, or a refusal on a used account.
+    @State private var showShowcaseConfirm = false
+    @State private var isSeedingShowcase = false
+    @State private var showcaseStatus = ""
+    @State private var showcaseResultTitle = ""
+    @State private var showcaseResultMessage = ""
+    @State private var showShowcaseResult = false
     @State private var showTodayDataPopulatedAlert = false
     @State private var showUserPropertiesAlert = false
     @State private var showDeleteConfirmation = false
@@ -98,6 +105,8 @@ struct MoreView: View {
     /// is the real More-tab header CTA and now opens the intro-offer screen.
     @State private var showCarouselPreview = false
     @State private var showPricingDebug = false
+    /// Every post-onboarding paywall that has shipped, with its conversion. See `PaywallHistoryView`.
+    @State private var showPaywallHistory = false
     @State private var showExerciseIcons = false
     @State private var showAlertPreviews = false
     @State private var showTierJourneyIntro = false
@@ -126,6 +135,7 @@ struct MoreView: View {
     @State private var showAPIValidation = false
     /// The muscle-involvement studio — see `MuscleInvolvementStudio` for why it exists.
     @State private var showMuscleStudio = false
+    @State private var showModelViewer = false
     /// The lift-detail screen on invented data — see `LiftDetailDevPreview`.
     @State private var showLiftDetailPreview = false
     /// The set-plan detail on invented data — see `ActiveSetPlanDetailDevPreview`. The real screen
@@ -785,6 +795,9 @@ struct MoreView: View {
             .sheet(isPresented: $showPricingDebug) {
                 PricingDebugView()
             }
+            .fullScreenCover(isPresented: $showPaywallHistory) {
+                PaywallHistoryView()
+            }
             .fullScreenCover(isPresented: $showCarouselPreview) {
                 UpsellView(source: SubscriptionConfig.UpsellSource.moreTab) { _ in
                     showCarouselPreview = false
@@ -891,6 +904,9 @@ struct MoreView: View {
             .fullScreenCover(isPresented: $showMuscleStudio) {
                 MuscleInvolvementStudio()
             }
+            .fullScreenCover(isPresented: $showModelViewer) {
+                ExerciseModelViewer()
+            }
             // Reads nothing from the store, so it looks identical on a fresh install — which is
             // what makes it a screenshot surface as well as a layout check.
             .fullScreenCover(isPresented: $showLiftDetailPreview) {
@@ -920,6 +936,17 @@ struct MoreView: View {
             }
             .fullScreenCover(isPresented: $showProgressCardUpsell) {
                 PremiumPaywall(source: .lockedProgressCard) { _ in showProgressCardUpsell = false }
+            }
+            .alert("Populate Showcase Year?", isPresented: $showShowcaseConfirm) {
+                Button("Cancel", role: .cancel) { }
+                Button("Populate") { Task { await runShowcaseSeed() } }
+            } message: {
+                Text("Writes a year of training for a 180 lb man to this device and the staging backend: about 3,000 sets, ending one set short of an Advanced milestone (Overhead Press) and the Advanced Strength Tier (Bench). Nothing in the last 16 days, so every muscle reads as due. Run it once, on a fresh account.")
+            }
+            .alert(showcaseResultTitle, isPresented: $showShowcaseResult) {
+                Button("OK") { }
+            } message: {
+                Text(showcaseResultMessage)
             }
             .alert("Data Populated", isPresented: $showDataPopulatedAlert) {
                 Button("OK") { }
@@ -1161,6 +1188,32 @@ struct MoreView: View {
                                 .font(.subheadline)
                                 .foregroundStyle(.white.opacity(0.5))
 
+                            // A year of training ending one set short of an on-camera Advanced
+                            // unlock. Fresh accounts only — see `ShowcaseYearSeeder`.
+                            Button {
+                                startShowcaseSeed()
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Populate Showcase Year (Advanced unlock)")
+                                            .foregroundStyle(.primary)
+                                        if isSeedingShowcase {
+                                            Text(showcaseStatus)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                    if isSeedingShowcase {
+                                        ProgressView()
+                                    } else {
+                                        Image(systemName: "film")
+                                            .foregroundStyle(Color.appAccent)
+                                    }
+                                }
+                            }
+                            .disabled(isSeedingShowcase)
+
                             Button {
                                 Task {
                                     await populateSimulatedData()
@@ -1334,10 +1387,37 @@ struct MoreView: View {
                                 }
                             }
 
+                            // Full-screen, rotating figure for one exercise; controls hidden.
+                            Button {
+                                showModelViewer = true
+                            } label: {
+                                HStack {
+                                    Text("3D Model Viewer")
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "rotate.3d")
+                                        .foregroundStyle(Color.appAccent)
+                                }
+                            }
+
                             // MARK: Flows & Previews
                             Text("Flows & Previews")
                                 .font(.subheadline)
                                 .foregroundStyle(.white.opacity(0.5))
+
+                            // One screen for every post-onboarding paywall that has shipped: dates,
+                            // conversion, what ran, and today's copy of the view.
+                            Button {
+                                showPaywallHistory = true
+                            } label: {
+                                HStack {
+                                    Text("Paywall History")
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "clock.arrow.circlepath")
+                                        .foregroundStyle(Color.appAccent)
+                                }
+                            }
 
                             Button {
                                 UserDefaults.standard.set(false, forKey: "hasSeenOnboardingTutorial")
@@ -2619,6 +2699,49 @@ struct MoreView: View {
         }
 
         isPopulating28Days = false
+    }
+
+    // MARK: - Showcase Year
+
+    /// Refuses on an account that already has sets: the seed has no clearing step, and a device-only
+    /// delete would be undone by the next full sync merging the backend's rows back in.
+    private func startShowcaseSeed() {
+        let existing = (try? modelContext.fetchCount(FetchDescriptor<LiftSet>(predicate: #Predicate { !$0.deleted }))) ?? 0
+        if existing > 0 {
+            showcaseResultTitle = "Use a Fresh Account"
+            showcaseResultMessage = "This account already has \(existing) sets. The showcase needs a brand-new staging account so its history isn't mixed with old test data. Sign up with a new address, finish onboarding, then run this."
+            showShowcaseResult = true
+            return
+        }
+        showShowcaseConfirm = true
+    }
+
+    private func runShowcaseSeed() async {
+        isSeedingShowcase = true
+        showcaseStatus = "Starting…"
+        defer { isSeedingShowcase = false }
+        do {
+            let summary = try await ShowcaseYearSeeder.run(context: modelContext, userProperties: userProperties) { status in
+                showcaseStatus = status
+            }
+            let lifts = summary.latest
+                .map { "\($0.name): \(String(format: "%.1f", $0.e1rm))" }
+                .joined(separator: "\n")
+            let takes = ShowcaseYearSeeder.recordingSets
+                .enumerated()
+                .map { "\($0.offset + 1). \($0.element.name) \(Int($0.element.weight)) × \($0.element.reps) → \($0.element.moment)" }
+                .joined(separator: "\n")
+            var message = "\(summary.sets) sets, \(summary.checkins) goal check-ins.\n\nLatest estimated maxes:\n\(lifts)\n\nTo record, on the Lift tab:\n\(takes)"
+            if !summary.problems.isEmpty {
+                message += "\n\n" + summary.problems.joined(separator: "\n")
+            }
+            showcaseResultTitle = summary.problems.isEmpty ? "Showcase Year Ready" : "Showcase Year Written, With Warnings"
+            showcaseResultMessage = message
+        } catch {
+            showcaseResultTitle = "Showcase Year Not Written"
+            showcaseResultMessage = error.localizedDescription
+        }
+        showShowcaseResult = true
     }
 
     // Reproducible RNG for simulated data

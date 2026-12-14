@@ -158,6 +158,11 @@ struct CheckInView: View {
 
     /// Presents the Your Lifts membership editor — what the tray's plus now opens.
     @State private var showYourLiftsEditor = false
+    /// LEGACY GROUPS. The custom group the tray's plus is editing, when a custom group is the
+    /// active one. See `hasLegacyCustomGroups`.
+    @State private var editingCustomGroup: ExerciseGroup?
+    /// LEGACY GROUPS. Presents `GroupEditorView` (switch, create, edit, rename, delete).
+    @State private var showGroupManager = false
     /// The standalone set-plan catalog, split out of the Hub. `showSetPlanCatalog` opens it;
     /// `sessionPlanItem` decides whether a selection lands on the session or the global
     /// default, so no second flag is needed to tell the two cases apart.
@@ -183,7 +188,9 @@ struct CheckInView: View {
     @State private var hubSection: HubSection = .exercises
     @State private var hubDeepLinkExerciseId: UUID? = nil
     @State private var hubSelectedExerciseId: UUID? = nil
-    /// FIXED TO YOUR LIFTS, and nothing in the live UI writes it any more.
+    /// FIXED TO YOUR LIFTS for everyone except accounts with custom groups, whose
+    /// `legacyGroupMenu` and group manager can switch it (see `hasLegacyCustomGroups`). Still
+    /// reset to Your Lifts on every cold start, for them too.
     ///
     /// Still `@State` rather than a `let` because `$activeGroupId` is handed to `HubView`, and
     /// because the dead `groupSelector` revival block reads and writes it. Both of its former
@@ -414,6 +421,33 @@ struct CheckInView: View {
 
     private var fundamentals: [TrendsCalculator.FundamentalExercise] {
         TrendsCalculator.fundamentalExercises
+    }
+
+    /// LEGACY GROUPS — WHO STILL SEES THEM.
+    ///
+    /// 1.2.0 hid groups: the Lift tab is fixed to Your Lifts and nothing in the UI creates a custom
+    /// group. That stranded the few accounts that had built their training around custom groups
+    /// (8 in production at the time, one of them a daily, paying user). For exactly those
+    /// accounts the tray grows a group menu and the full group manager, creation included.
+    ///
+    /// SELF-LIMITING BY DESIGN, AND KNOWINGLY NOT ONE-WAY. Nobody without a live custom group can
+    /// reach group creation, so the set of users with groups cannot grow from outside it. Within
+    /// it, creation is allowed on purpose (owner's decision), so these users can keep groups
+    /// indefinitely. Deleting the last one makes this false and the menu disappears.
+    private var hasLegacyCustomGroups: Bool {
+        Self.legacyGroupsForEveryone || allGroups.contains { $0.isCustom }
+    }
+
+    /// TEMPORARY, FOR TESTING (2026-12-13): shows the legacy group menu to every account, so it
+    /// can be exercised without a pre-existing custom group. MUST BE SET BACK TO `false` before
+    /// release, which restores "custom-group accounts only".
+    private static let legacyGroupsForEveryone = true
+
+    /// The tray's title: YOUR LIFTS, or the custom group on screen.
+    private var trayTitle: String {
+        guard activeGroupId != ExerciseGroup.yourLiftsId,
+              let group = activeGroup, group.isCustom else { return "YOUR LIFTS" }
+        return group.name.uppercased()
     }
 
     private var activeGroup: ExerciseGroup? {
@@ -1706,6 +1740,40 @@ struct CheckInView: View {
                 )
             }
         }
+        // LEGACY GROUPS. The tray's plus while a custom group is active: the group's own form,
+        // with the same save path `GroupEditorView.updateGroup` uses.
+        .sheet(item: $editingCustomGroup) { group in
+            GroupFormSheet(exercises: exercises, existingGroup: group) { name, ids in
+                group.name = name
+                group.exerciseIds = ids
+                group.lastModifiedDatetime = Date()
+                try? modelContext.save()
+                Task { await SyncService.shared.syncGroup(group) }
+            }
+        }
+        // LEGACY GROUPS. The full manager, reachable only from `legacyGroupMenu`.
+        .sheet(isPresented: $showGroupManager) {
+            VStack(spacing: 0) {
+                GroupEditorView(exercises: exercises, activeGroupId: $activeGroupId)
+                Button {
+                    showGroupManager = false
+                } label: {
+                    Text("Done")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(Color.appAccent)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+            }
+            .background(Color(white: 0.10).ignoresSafeArea())
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
         .sheet(isPresented: $showWeightPicker) {
             weightPickerSheet
                 .presentationDetents([.height(480)])
@@ -2619,7 +2687,7 @@ struct CheckInView: View {
             // switched on, and a baseline-aligned capsule against 20pt Bebas sits low; centred, the
             // two stay level in both states.
             HStack(alignment: .center, spacing: 8) {
-                Text("YOUR LIFTS")
+                Text(trayTitle)
                     .font(.bebasNeue(size: 20))
                     .tracking(1.2)
                     .foregroundStyle(.white.opacity(0.9))
@@ -2628,9 +2696,19 @@ struct CheckInView: View {
                     // phone. The title yields rather than the key wrapping.
                     .minimumScaleFactor(0.8)
 
+                if hasLegacyCustomGroups {
+                    legacyGroupMenu
+                }
+
                 Spacer(minLength: 4)
 
+                // FIXED SIZE, so the toggle always gets its natural width. Without it the row's
+                // compression landed on "Worked" (truncated to an ellipsis) once the group chevron
+                // joined the row, even with free space beside it. The title yields instead, via
+                // its `minimumScaleFactor`.
                 yourLiftsRecencyToggle
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
             }
 
             yourLiftsGrid
@@ -3379,6 +3457,8 @@ struct CheckInView: View {
     /// Counted from the ORDER rather than assumed to be five, so a group missing a fundamental, or
     /// one whose leading run has been broken, locks exactly what is actually there.
     private var yourLiftsLockedPrefix: Int {
+        // A custom group has no floor: any of the five may sit anywhere, so none is pinned.
+        guard yourLiftsTierRows != nil else { return 0 }
         let fundamentalIds = Set(fundamentals.map(\.id))
         return yourLiftsOrdered.prefix { fundamentalIds.contains($0.id) }.count
     }
@@ -3400,7 +3480,14 @@ struct CheckInView: View {
             // It was the catalogue because the group editor used to live one segment away in the
             // Hub. That segment is hidden now, which would have left adding a lift to Your Lifts
             // with no route at all.
-            showYourLiftsEditor = true
+            //
+            // LEGACY GROUPS: with a custom group on screen, "put something in here" means that
+            // group, so it opens the group's own form (name + membership) instead.
+            if let group = activeGroup, group.isCustom, activeGroupId == group.groupId {
+                editingCustomGroup = group
+            } else {
+                showYourLiftsEditor = true
+            }
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 16, weight: .semibold))
@@ -3436,6 +3523,54 @@ struct CheckInView: View {
             }
             return true
         }
+    }
+
+    /// LEGACY GROUPS. The small control beside the tray title, shown only when
+    /// `hasLegacyCustomGroups`. Your Lifts first, then the user's groups, then the manager.
+    ///
+    /// Not `groupMenuContent`: that one lists the six presets and opens the Hub, and the presets
+    /// stay hidden for everyone.
+    private var legacyGroupMenu: some View {
+        Menu {
+            let yourLiftsActive = activeGroupId == ExerciseGroup.yourLiftsId
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                activeGroupId = ExerciseGroup.yourLiftsId
+            } label: {
+                if yourLiftsActive { Label("Your Lifts", systemImage: "checkmark") } else { Text("Your Lifts") }
+            }
+
+            Section("Your Groups") {
+                ForEach(allGroups.filter(\.isCustom).sorted { $0.sortOrder < $1.sortOrder }, id: \.groupId) { group in
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        activeGroupId = group.groupId
+                    } label: {
+                        if group.groupId == activeGroupId {
+                            Label(group.name, systemImage: "checkmark")
+                        } else {
+                            Text(group.name)
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            Button {
+                showGroupManager = true
+            } label: {
+                Label("Manage Groups", systemImage: "square.stack.3d.up")
+            }
+        } label: {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.white.opacity(0.55))
+                .frame(width: 22, height: 22)
+                .background(Circle().fill(Color.white.opacity(0.08)))
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Switch group")
     }
 
     /// The group picker's menu items, shared by the original `groupSelector` and by
