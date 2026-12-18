@@ -207,7 +207,7 @@ class PurchaseService: ObservableObject {
     // go through `IntroOfferService.pricingContext()`, which is the only thing that knows which
     // the current user should see.
 
-    /// $59.99. Sold only while the 72-hour window is open.
+    /// $49.99 (was $59.99 until 2026-12-14). Sold only while the 72-hour window is open.
     var yearlyPromoProduct: Product? {
         products.first { $0.id == SubscriptionConfig.yearlyPromoProductId }
     }

@@ -336,43 +336,66 @@ enum MuscleActivation {
 
     // MARK: - Combining with training heat
 
-    /// Per-region brightness 0...1, from `LiftMomentum.heatByExercise`'s per-exercise scores.
+    /// How much of a lift's dose reaches a muscle at each involvement tier.
     ///
-    /// BRIGHTEST SINGLE CONTRIBUTOR, not a sum. Four of the five lifts hit spinal erectors, so
-    /// summing would pin most of the torso at full brightness permanently and the figure would
-    /// read flat. `max` instead means a region shows "the freshest strong stimulus it received",
-    /// which keeps the body visibly uneven even when every lift is fresh — and uneven is the
-    /// information. The accompanying heat score already encodes volume and recency, so nothing is
-    /// lost by not accumulating here.
-    ///
-    /// THE EASE IS APPLIED TO HEAT FIRST, BEFORE THE MUSCLE SCALING, and that ordering is the
-    /// whole reason this function exists rather than being inlined.
-    ///
-    /// `LiftMomentum.tint` eases with `pow(heat, 0.7)` before interpolating grey→amber, while the
-    /// package applies a LINEAR ramp to whatever weight it is handed. Pre-applying the same ease
-    /// here means a primary mover (degree 3) renders at exactly the brightness of its own lift's
-    /// icon in the row below, and the 3:2:1 degree ratios survive as literal brightness ratios.
-    ///
-    /// Reversing the order — `pow(heat * weight, 0.7)` — would lift a degree-1 stabiliser from
-    /// 0.33 to 0.46 and break that correspondence. It is the lever to reach for if stabilisers
-    /// read too muddy on device, but it is a deliberate trade, not a refinement.
-    static func regionWeights(heat: [UUID: Double]) -> [String: Float] {
-        var weights: [String: Float] = [:]
+    /// STABILISERS GET NOTHING. Holding position is not training the muscle, and counting it is
+    /// how a week of presses and rows used to light the calves. Tertiary gets a fifth: it
+    /// contributes, and a lot of it adds up, but one lift alone should barely show it.
+    static func trainingShare(_ tier: Tier) -> Double {
+        switch tier {
+        case .primary:    return 1.0
+        case .secondary:  return 0.5
+        case .tertiary:   return 0.2
+        case .stabilizer: return 0.0
+        }
+    }
 
-        for (exerciseId, regions) in byExercise {
-            guard let rawHeat = heat[exerciseId], rawHeat > 0 else { continue }
-            // Same clamp and curve as `LiftMomentum.tint(_:)`. Kept in sync by hand; if that
-            // function's exponent ever changes, this must follow or the model and the icons
-            // directly beneath it will disagree.
-            let eased = pow(min(max(rawHeat, 0), 1), 0.7)
+    /// Per-region brightness for the Trained figure, from `LiftMomentum.doseByExercise`.
+    ///
+    /// SCORED PER MUSCLE, A SUM (2026-12-14). It used to take each lift's clamped heat and show a
+    /// region at its brightest single contributor times involvement, which meant any lift at full
+    /// heat lit everything it touched, down to its stabilisers, at a fixed fraction. Now each
+    /// lift's dose is shared out by `trainingShare`, the shares are summed per muscle, and the sum
+    /// is saturated the same way a lift's is. Summing is what the evidence counts — weekly hard
+    /// sets per muscle, from whichever lift — and the soft ceiling in `LiftMomentum.saturate` is
+    /// what keeps it from pinning the spinal erectors that most lifts touch, which is the reason
+    /// the old version used `max`.
+    ///
+    /// THE INVOLVEMENT VALUE NO LONGER SCALES BRIGHTNESS; the tier does. A muscle's status is how
+    /// trained it is, and "the deadlift works this at 0.86 rather than 0.83" is not a difference
+    /// in training a figure should show.
+    ///
+    /// EASED LIKE THE KEY. `LiftMomentum.tint` applies `pow(x, 0.7)` before its ramp; doing the
+    /// same here means a muscle at status 0.5 renders the colour the Due/Worked key shows at its
+    /// midpoint. Then `linearLight`, for the reason on that function.
+    static func regionWeights(dose: [UUID: Double]) -> [String: Float] {
+        var muscleDose: [String: Double] = [:]
 
+        for (exerciseId, liftDose) in dose where liftDose > 0 {
+            guard let regions = byExercise[exerciseId] else { continue }
             for (region, involvement) in regions {
-                let value = linearLight(eased * involvement.value)
-                if value > (weights[region] ?? 0) { weights[region] = value }
+                let share = trainingShare(involvement.tier)
+                guard share > 0 else { continue }
+                muscleDose[region, default: 0] += liftDose * share
             }
         }
 
+        var weights: [String: Float] = [:]
+        for (region, value) in muscleDose {
+            let status = LiftMomentum.saturate(value)
+            guard status > 0 else { continue }
+            weights[region] = linearLight(pow(status, 0.7))
+        }
         return weights
+    }
+
+    /// The same, from 0...1 statuses per lift rather than doses.
+    ///
+    /// For the illustrative figures — the paywall and the session-detail preview — which are
+    /// written as "this lift is about this worked". Converted back to doses through
+    /// `LiftMomentum.dose(forStatus:)` so they render through exactly the real function.
+    static func regionWeights(heat: [UUID: Double]) -> [String: Float] {
+        regionWeights(dose: heat.mapValues(LiftMomentum.dose(forStatus:)))
     }
 
     // MARK: - Coverage

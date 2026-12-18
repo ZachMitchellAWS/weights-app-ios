@@ -547,11 +547,13 @@ struct ProgramMockView: View {
             priorSets = allLiftSets
         }
 
-        let beforeHeat = LiftMomentum.heatByExercise(
+        // DOSES, NOT HEAT (2026-12-14). The figure scores muscles by summing un-saturated doses, so
+        // the projection adds planned sets to the dose and lets `regionWeights(dose:)` saturate.
+        let beforeDose = LiftMomentum.doseByExercise(
             sets: priorSets, estimated1RMs: allEstimated1RM, limitedTo: scope
         )
 
-        var afterHeat = LiftMomentum.heatByExercise(
+        var afterDose = LiftMomentum.doseByExercise(
             sets: allLiftSets, estimated1RMs: allEstimated1RM, limitedTo: scope
         )
         for item in sessionStore.items {
@@ -560,12 +562,12 @@ struct ProgramMockView: View {
             let gain = remaining.reduce(0.0) {
                 $0 + LiftMomentum.plannedEffort(forKey: $1).weight
             }
-            afterHeat[item.exerciseId] = min(1, (afterHeat[item.exerciseId] ?? 0) + gain)
+            afterDose[item.exerciseId, default: 0] += gain
         }
 
         return (
-            MuscleActivation.regionWeights(heat: beforeHeat),
-            MuscleActivation.regionWeights(heat: afterHeat)
+            MuscleActivation.regionWeights(dose: beforeDose),
+            MuscleActivation.regionWeights(dose: afterDose)
         )
     }
 

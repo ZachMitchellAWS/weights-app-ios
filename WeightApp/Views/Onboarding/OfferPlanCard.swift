@@ -308,13 +308,30 @@ struct OfferCountdownBadge: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(expired
             ? "Introductory price expired."
-            : "Introductory price ends in \(Int(remaining) / 3600) hours.")
+            : "Introductory price ends in \(Self.spoken(remaining)).")
     }
 
     /// HH:MM:SS, zero-padded and clamped at zero. Hours are NOT wrapped into days: "71:59:58" is
     /// a bigger-feeling number than "2d 23h", and it is the hours that are doing the work.
+    /// `21d 04h` while more than 72 hours remain, otherwise the ticking `hh:mm:ss`.
+    ///
+    /// DAYS SINCE 1.2.2, AND ONLY PAST 72 HOURS. The pre-1.2.0 promotion runs for weeks, which as
+    /// hours read `500:12:09`. The threshold is the new-user window itself, so a new user's
+    /// countdown is exactly the clock it always was.
     static func formatted(_ remaining: TimeInterval) -> String {
         let total = max(0, Int(remaining))
+        if total > 72 * 3600 {
+            return String(format: "%dd %02dh", total / 86400, (total % 86400) / 3600)
+        }
         return String(format: "%02d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
+    }
+
+    /// Spoken form of the same, for VoiceOver.
+    static func spoken(_ remaining: TimeInterval) -> String {
+        let total = max(0, Int(remaining))
+        if total > 72 * 3600 {
+            return "\(total / 86400) days and \((total % 86400) / 3600) hours"
+        }
+        return "\(total / 3600) hours"
     }
 }

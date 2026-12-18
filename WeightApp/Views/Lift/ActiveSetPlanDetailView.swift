@@ -622,13 +622,13 @@ struct ActiveSetPlanDetailDevPreview: View {
     ///
     /// THE WHOLE PLAN COUNTS, finished or not — that is what the right-hand figure means. Summed
     /// from the same sequences the rows draw, through the same `plannedEffort` weights
-    /// `CheckInView` projects with, and clamped the same way `heatByExercise` clamps. All four land
-    /// at or near 1.0, which is correct: every one of these plans is worth more than a full point
-    /// of heat on its own.
+    /// `CheckInView` projects with, and saturated the same way `heatByExercise` saturates. A
+    /// single session lands around 0.6-0.75 since the stricter scoring of 2026-12-14; it no longer
+    /// maxes a lift out on its own. (This preview adds plan to nothing, unlike the live view.)
     private static func finishHeat() -> [UUID: Double] {
         var heat: [UUID: Double] = [:]
         for item in mockItems() {
-            heat[item.exerciseId] = min(1, item.sequence.reduce(0.0) {
+            heat[item.exerciseId] = LiftMomentum.saturate(item.sequence.reduce(0.0) {
                 $0 + LiftMomentum.plannedEffort(forKey: $1).weight
             })
         }

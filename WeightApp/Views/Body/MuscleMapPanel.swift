@@ -81,7 +81,7 @@ enum MuscleMapReading: String, CaseIterable, Identifiable {
     var caption: String {
         switch self {
         case .anatomy:  return "ALL GROUPS"
-        case .training: return "LAST 14 DAYS"
+        case .training: return "LAST \(LiftMomentum.windowDays) DAYS"
         case .coverage: return "YOUR LIFTS"
         }
     }

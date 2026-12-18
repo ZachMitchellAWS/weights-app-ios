@@ -71,6 +71,11 @@ struct PricingContext: Equatable {
     let yearly: Product?
     let monthly: Product?
 
+    /// Which offer is running, for the `offer_cohort` analytics property — `"new_user"` for the
+    /// 72-hour window, `"returning_2027_01"` for the pre-1.2.0 promotion, nil when no offer is.
+    /// Without it, returning-user conversions pool with new-user ones and neither reads cleanly.
+    let offerCohort: String?
+
     /// The struck-through comparison price: `.8999`'s localised `displayPrice`. Nil whenever
     /// there is nothing to compare against — window closed, or the standard SKU did not load.
     let strikePrice: String?
@@ -154,11 +159,17 @@ final class IntroOfferService {
     /// at registration, and is identical on every device the account touches.
     ///
     /// COST OF THIS CHOICE, accepted knowingly: the clock starts at signup, so time spent in
-    /// onboarding is spent out of the window. And every account that predates this release is
-    /// already past its window — the promo is for new signups only.
+    /// onboarding is spent out of the window.
+    ///
+    /// EXCEPT ACCOUNTS CREATED BEFORE 1.2.0 (since 1.2.2). They were long past their 72 hours, so
+    /// they get a one-time promotion instead, ending for all of them on `returningLastDay` — see
+    /// `returningCutoff`.
     func offerState() -> OfferState {
         switch IntroOfferStateOverride.value {
         case .active:  return .active(deadline: Date().addingTimeInterval(Self.window))
+        case .returning:
+            guard let deadline = Self.returningDeadline(), deadline > Date() else { return .expired }
+            return .active(deadline: deadline)
         case .expired: return .expired
         case .default: break
         }
@@ -174,8 +185,54 @@ final class IntroOfferService {
             return .active(deadline: Date().addingTimeInterval(Self.window))
         }
 
+        // PRE-1.2.0 ACCOUNTS: ONE SHARED END DATE, NOT 72 HOURS (1.2.2). See `returningCutoff`.
+        if created < Self.returningCutoff {
+            guard let deadline = Self.returningDeadline(), deadline > Date() else { return .expired }
+            return .active(deadline: deadline)
+        }
+
         let deadline = created.addingTimeInterval(Self.window)
         return deadline > Date() ? .active(deadline: deadline) : .expired
+    }
+
+    // MARK: - Returning-user promotion (1.2.2)
+
+    /// Accounts created before this instant get the intro price until `returningLastDay`.
+    ///
+    /// 2026-12-09T15:30:00Z — 1.2.0's App Store release, the same boundary `make subs` and
+    /// `make onboarding` use. "Created before 1.2.0 went live" stands in for "first app version
+    /// missing or below 1.2.0": that field is returned by the user-properties GET but never
+    /// decoded here, and the app does not refetch user properties after its first sync, so an
+    /// existing user updating to 1.2.2 would never receive it. `createdDatetime` is already in the
+    /// Keychain for every such account. One 1.1.8 account was created after the cutoff (Dec 10);
+    /// leaving it out was accepted.
+    ///
+    /// ONE-TIME, AND IT ENDS BY ITSELF. Once the deadline passes these accounts read `.expired`
+    /// again with no further release.
+    static let returningCutoff = Date(timeIntervalSince1970: 1_796_830_200)
+
+    /// The promotion's last day. It runs to the END of this day in the device's own time zone.
+    static let returningLastDay = DateComponents(year: 2027, month: 1, day: 5)
+
+    /// Local midnight going into the day after `returningLastDay`. Computed per call so it
+    /// follows the device's current time zone.
+    static func returningDeadline(calendar: Calendar = .current) -> Date? {
+        guard let lastDay = calendar.date(from: returningLastDay) else { return nil }
+        return calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: lastDay))
+    }
+
+    /// `"new_user"`, `"returning_2027_01"`, or nil when no offer is running. See
+    /// `PricingContext.offerCohort`.
+    func offerCohort(for state: OfferState) -> String? {
+        guard state.isActive else { return nil }
+        switch IntroOfferStateOverride.value {
+        case .returning: return "returning_2027_01"
+        case .active:    return "new_user"
+        case .expired, .default: break
+        }
+        guard let raw = KeychainService.shared.getCreatedDatetime(),
+              let created = Date.fromServerString(raw) else { return "new_user" }
+        return created < Self.returningCutoff ? "returning_2027_01" : "new_user"
     }
 
     // MARK: - Pricing
@@ -205,6 +262,7 @@ final class IntroOfferService {
                 trial: trial,
                 yearly: purchaseService.legacyYearlyProduct,
                 monthly: purchaseService.legacyMonthlyProduct ?? monthly,
+                offerCohort: nil,
                 strikePrice: nil,
                 // Nil with the strike, necessarily: there is no offer here to have saved anything
                 // against, and a percentage over legacy pricing would be a false claim — the same
@@ -224,6 +282,7 @@ final class IntroOfferService {
             trial: trial,
             yearly: sellable,
             monthly: monthly,
+            offerCohort: offerCohort(for: state),
             // Only while the window is open, and only if there is a genuinely higher price to
             // show. Striking out a price equal to or below what we are charging is a lie that
             // would survive a casual glance.

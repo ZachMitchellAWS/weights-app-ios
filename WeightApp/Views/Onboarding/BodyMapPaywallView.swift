@@ -486,16 +486,18 @@ struct BodyMapPaywallView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // Not tappable while it is still arriving — a control at 10% opacity that already works is
-        // worse than one that visibly is not ready.
-        .disabled(isProcessing || closeOpacity < 1)
+        // THERE FROM THE FIRST FRAME (2026-12-14). It used to wait 3s and fade in over 2s, so the
+        // way out was not the first thing offered. Now the reader can leave at any moment. This
+        // only matters off the post-onboarding slot, which draws no X at all. `closeOpacity` and
+        // its delay still drive the scroll hint below the hero, which is why they remain.
+        .disabled(isProcessing)
         // GONE WHILE THE PAYMENT SHEET IS UP (2026-12-11). Not on `isProcessing` alone: the button
         // spins for a beat before StoreKit's sheet appears, and hiding on the tap took the X away
         // during that wait. The sheet is a system overlay that makes the scene inactive, so the X
         // goes when that happens during a purchase, and stays gone until the purchase ends —
         // through the confirmation after a success (the paywall then closes), or back on cancel or
         // failure, when `isProcessing` clears.
-        .opacity(paymentSheetShown ? 0 : closeOpacity)
+        .opacity(paymentSheetShown ? 0 : 1)
         .animation(.easeOut(duration: 0.2), value: paymentSheetShown)
         .accessibilityHidden(paymentSheetShown)
         .onChange(of: scenePhase) { _, phase in
@@ -537,7 +539,13 @@ struct BodyMapPaywallView: View {
                     // already right and a real row would push the headline down by its own height.
                     // An overlay occupies no space: the X sits in the header's empty top-left
                     // corner, as it did, and leaves the screen with it.
-                    .overlay(alignment: .topLeading) { closeButton }
+                    // NO WAY OUT STRAIGHT AFTER ONBOARDING (2026-12-14). On `.postOnboarding` the X is
+                    // not drawn at all: the only exits are purchasing or quitting the app, and a
+                    // relaunch skips this screen because onboarding is already marked complete by
+                    // then. Every other presentation, from a CTA anywhere in the app, keeps the X.
+                    .overlay(alignment: .topLeading) {
+                        if source != .postOnboarding { closeButton }
+                    }
 
                 BMHeroShowcase(beats: heroBeats ?? BMBeat.all(customisedFor: personalLifts))
                     .onAppear { if heroBeats == nil { heroBeats = BMBeat.all(customisedFor: personalLifts) } }
@@ -2911,13 +2919,17 @@ private struct BMSmartSessionCard: View {
     /// The hinge and the presses sit high, the pull is cold — which is what makes "Deadlifts, ready
     /// for a new best" and a dark back the same statement.
     static var trainedWeights: [String: Float] {  // not private: `BodyMapFigureCapture` reuses it
+        // RETUNED 2026-12-14 for the stricter scoring (was 0.9 / 0.8 / 0.55 / 0.08). Muscles now
+        // sum across lifts, so the old statuses lit the card brighter than before — lats and upper
+        // traps climbed to ~0.8 beside "Back is due". These land each muscle within about 0.1 of
+        // how the card looked before the change.
         MuscleActivation.regionWeights(heat: [
-            Exercise.deadliftsId: 0.9,
-            Exercise.benchPressId: 0.8,
-            Exercise.overheadPressId: 0.55,
+            Exercise.deadliftsId: 0.7,
+            Exercise.benchPressId: 0.65,
+            Exercise.overheadPressId: 0.45,
             // COLD, AND THAT IS THE WHOLE POINT. "Back is due" sits in the fourth row; a lit back
             // beside it would have the card contradicting itself.
-            Exercise.barbellRowId: 0.08,
+            Exercise.barbellRowId: 0.05,
         ])
     }
 
