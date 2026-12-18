@@ -223,7 +223,7 @@ extension PaywallEra {
                 "Live 3D muscle map hero: \u{201C}SHOW UP. / NO GUESSWORK.\u{201D}",
                 "After onboarding: YOUR COVERAGE / YOUR GAPS TODAY from the lifts picked in onboarding",
                 "\u{201C}YOUR NEXT SESSION, WRITTEN FOR YOU\u{201D}, AFTER YOUR FIRST WEEK, guarantee",
-                "$59.99 vs $89.99 with SAVE 33%, countdown, $12.99/mo, trial if eligible",
+                "$49.99 vs $89.99 with SAVE 44% (was $59.99 / SAVE 33% until 2026-12-14), countdown, $12.99/mo, trial if eligible",
                 "No \u{201C}Not now\u{201D}: thin X top-left, held 3s then fades in over 2s",
                 "Every premium CTA in the app now opens this design",
             ],
@@ -234,7 +234,8 @@ extension PaywallEra {
                 "Hero is now swipeable, starts on the figure\u{2019}s back, and is a little taller",
                 "Session card: \u{201C}Go for a new best.\u{201D} became \u{201C}You\u{2019}re ready for a new best.\u{201D}",
                 "Close X is fainter and hides during the payment sheet",
-                "Outside your 72h window prices show $89.99, not the $59.99 promo",
+                "Outside your 72h window prices show $89.99, not the $49.99 promo",
+                "From 1.2.2, accounts created before 1.2.0 (Dec 9, 15:30 UTC) get the promo until the end of Jan 5, 2027, local time; the countdown shows days while 48h+ remain",
             ]
         ),
     ]

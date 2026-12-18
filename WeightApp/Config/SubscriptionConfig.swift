@@ -23,7 +23,12 @@ enum SubscriptionConfig {
     // introductory offer would revert to the standard price at the first renewal. Consequence
     // worth knowing: every grant in DynamoDB keeps its product id forever, so cohort analysis
     // now spans three yearly strings.
-    static let yearlyPromoProductId = "com.weightapp.premium.yearly.5999"
+    //
+    // INTRO PRICE CUT TO $49.99 (2026-12-14). A new `.4999` SKU, by the same convention, rather than
+    // repricing `.5999` in place: Apple applies a price decrease to existing subscribers at their
+    // next renewal, and the reports read the price off the identifier. `.5999` moves to the legacy
+    // list below, so its subscribers keep renewing at $59.99 with their price still resolvable.
+    static let yearlyPromoProductId = "com.weightapp.premium.yearly.4999"
     static let yearlyStandardProductId = "com.weightapp.premium.yearly.8999"
     static let monthlyProductId = "com.weightapp.premium.monthly.1299"
 
@@ -38,6 +43,9 @@ enum SubscriptionConfig {
     //      yet approved in App Store Connect.
     static let legacyMonthlyProductId = "com.weightapp.premium.monthly.499"
     static let legacyYearlyProductId = "com.weightapp.premium.yearly.3999"
+    /// The $59.99 intro SKU sold from 1.1.8 until the $49.99 cut. Loaded for renewals only (reason 1
+    /// above); nothing reads it by name, and it is deliberately not a fallback for the promo slot.
+    static let legacyYearlyPromoProductId = "com.weightapp.premium.yearly.5999"
 
     /// Everything `Product.products(for:)` should request, new and legacy.
     static let allProductIds = [
@@ -46,6 +54,7 @@ enum SubscriptionConfig {
         monthlyProductId,
         legacyMonthlyProductId,
         legacyYearlyProductId,
+        legacyYearlyPromoProductId,
     ]
 
     // MARK: - Display Prices
@@ -56,10 +65,10 @@ enum SubscriptionConfig {
     // from what StoreKit will actually charge. They exist for the window before
     // `loadProducts()` returns, and for the case where it fails.
     static let monthlyDisplayPrice = "$12.99"
-    static let yearlyDisplayPrice = "$59.99"
+    static let yearlyDisplayPrice = "$49.99"
     static let yearlyStandardDisplayPrice = "$89.99"
-    /// $59.99 / 12 is $4.9991, and `yearlyPerMonth` rounds DOWN — so $4.99, not $5.00.
-    static let yearlyPerMonthPrice = "$4.99"
+    /// $49.99 / 12 is $4.1658, and `yearlyPerMonth` rounds DOWN — so $4.16, not $4.17.
+    static let yearlyPerMonthPrice = "$4.16"
 
     /// Localized yearly price, falling back to the constant until StoreKit has loaded.
     static func yearlyPrice(_ product: Product?) -> String {
@@ -74,8 +83,8 @@ enum SubscriptionConfig {
     /// The yearly plan expressed per month, formatted in the product's own currency.
     ///
     /// ROUNDED DOWN, deliberately: this number sits next to the real yearly price, so rounding
-    /// up would advertise a monthly figure whose twelve-fold is more than we charge. $59.99/12
-    /// is $4.9991 — down gives $4.99, up would give $5.00 and imply $60.00/year.
+    /// up would advertise a monthly figure whose twelve-fold is more than we charge. $49.99/12
+    /// is $4.1658 — down gives $4.16, up would give $4.17 and imply $50.04/year.
     ///
     /// `priceFormatStyle` comes from the product, so currency symbol, separator and placement
     /// all follow the storefront rather than the device locale.

@@ -131,7 +131,7 @@ enum ShowcaseYearSeeder {
     ]
 
     // TRAINING STOPS 16 DAYS BEFORE THE RUN, so every muscle reads as due on camera. Recency (the
-    // Body Map's Due → Worked heat, `LiftMomentum`) counts only the last 14 days; 16 leaves two days
+    // Body Map's Due → Worked heat, `LiftMomentum`) counts only the last 9 days (14 before 2026-12-14); 16 leaves room
     // of margin for timezone and day-boundary rounding. The final three sessions are fixed rather
     // than weekday-driven so the year always ends on the same lifts. Still well inside the Lift
     // tab's 3-month e1RM window, so the recording sets are not treated as first sets.

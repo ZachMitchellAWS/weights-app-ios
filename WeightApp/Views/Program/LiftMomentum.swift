@@ -25,21 +25,33 @@
 //  meaning "recently trained" put two signals on one channel, so an eligible-but-cold lift
 //  and an excluded one looked the same. One thing per control.
 //
-//  THE SCALE IS ANCHORED, NOT TUNED BY EYE. Four situations are defined to reach the top:
+//  STRICTER SINCE 2026-12-14. The first version summed effort over a fourteen-day linear fade
+//  and clamped at 1. One Standard plan was worth 2.65 against that cap, so a lift trained eight
+//  days earlier still read fully Worked, and on the owner's own account every lift from the
+//  previous fortnight sat at or near the top while the body map lit almost every muscle. Three
+//  changes, made together:
 //
-//    - one PROGRESS set today                    1.00
-//    - a Quick Attempt today (easy/mod/hard/pr)   2.10  → clamps
-//    - a Standard plan today                      2.65  → clamps
-//    - six sets of anything today                 1.20  → clamps
+//    1. EFFORT IS STEEPER. Warm-ups score nothing; hard and heavier sets carry the score. A
+//       muscle is trained by sets taken near failure, not by sets that merely happened.
+//    2. TWO-STAGE FADE. Full value on the day and the next, then linear to zero by day nine.
+//       Recovery is two to three days, and the common prescription is each muscle about twice a
+//       week, so a week and a bit is where "worked" should have run out.
+//    3. A SOFT CEILING, NOT A CLAMP. `saturate` approaches 1 instead of cutting off at it, so a
+//       bigger session still reads as more, and one session no longer pins a lift for a week.
 //
-//  and one is defined to reach the bottom: nothing logged in the last fourteen days, which
-//  is 0 exactly because the decay term is zero at fourteen days. Everything else falls out of
-//  those anchors rather than being chosen. If a weight below is changed, re-check them.
+//  WHAT THE NUMBERS COME TO (dose → status, on the day):
 //
-//  WHY EFFORT IS WEIGHTED AT ALL. Six easy sets and one progress set are both "a session's
-//  worth" of evidence that the lift is being trained, and they should land in the same place;
-//  a single easy set should not. Counting sets alone would make a warm-up look like work, and
-//  counting only heavy sets would make a deload look like neglect.
+//    - one PROGRESS set                          1.00 → 0.44
+//    - a Quick Attempt (easy/mod/hard/pr)        1.85 → 0.66
+//    - a Standard plan                           2.10 → 0.70
+//    - six warm-up sets                          0.00 → 0.00
+//    - `fullDose` (four progress sets' worth)    4.00 → 0.90
+//
+//  and nothing logged in the last nine days is 0 exactly, because the fade is zero there. If a
+//  weight or constant below is changed, re-check these.
+//
+//  THE BODY MAP SCORES MUSCLES, NOT LIFTS — see `MuscleActivation.regionWeights(dose:)`. It takes
+//  `doseByExercise` rather than the saturated heat, so two lifts working one muscle add up.
 //
 
 import SwiftUI
@@ -47,10 +59,30 @@ import SwiftData
 
 enum LiftMomentum {
 
-    /// The window. Fourteen days because that is the span over which "have you been training
-    /// this" is a question with a useful answer — a week punishes anyone on a four-day split,
-    /// and a month makes a lift dropped two weeks ago still look live.
-    static let windowDays = 14
+    /// The window: a set this many days old counts for nothing. Nine, down from fourteen
+    /// (2026-12-14) — see the header. Fourteen kept a lift looking worked long after it was due.
+    static let windowDays = 9
+
+    /// Days a set counts in full before it starts to fade: the day itself and the next one.
+    static let fullDays = 1
+
+    /// The dose that reads as 90% — four progress sets' worth, or about two Standard plans.
+    static let fullDose = 4.0
+
+    /// Dose to status, 0..<1. A soft ceiling: `fullDose` reaches 0.90 and more keeps adding a
+    /// little, where the old clamp made one session and three sessions identical.
+    static func saturate(_ dose: Double) -> Double {
+        guard dose > 0 else { return 0 }
+        return 1 - exp(-dose * 2.3 / fullDose)
+    }
+
+    /// The inverse of `saturate`, for callers that hold a 0...1 status rather than a dose — the
+    /// paywall and preview figures, which are written as illustrative statuses. 1 maps to twice
+    /// `fullDose` (0.99) rather than infinity.
+    static func dose(forStatus status: Double) -> Double {
+        let s = min(max(status, 0), 0.99)
+        return -log(1 - s) * fullDose / 2.3
+    }
 
     // MARK: - Scoring
 
@@ -90,14 +122,20 @@ enum LiftMomentum {
             }
         }
 
-        /// Contribution to the heat score, before recency decay. See the header's anchors.
+        /// Contribution to the dose, before the fade. See the header's anchors.
+        ///
+        /// STEEP ON PURPOSE (2026-12-14; was 1.00 / 0.80 / 0.55 / 0.35 / 0.20). Under 70% of the
+        /// e1RM is a warm-up and trains nothing worth showing. Baseline sits between moderate and
+        /// hard: it is the first set of a lift, so its effort is unknown, and it is also every
+        /// set of a bodyweight lift logged with no added load, which can never be graded.
         var weight: Double {
             switch self {
             case .progress: return 1.00
-            case .nearMax:  return 0.80
-            case .hard:     return 0.55
-            case .moderate, .baseline: return 0.35
-            case .easy:     return 0.20
+            case .nearMax:  return 0.85
+            case .hard:     return 0.60
+            case .baseline: return 0.40
+            case .moderate: return 0.25
+            case .easy:     return 0.00
             }
         }
     }
@@ -147,11 +185,12 @@ enum LiftMomentum {
         }
     }
 
-    /// Linear to zero across the window. Deliberately not exponential: the point is a legible
-    /// ramp the user could reconstruct if they thought about it, and an exponential curve
-    /// makes anything past four or five days look identical to nothing at all.
+    /// Full for `fullDays`, then linear to zero at `windowDays`. Still not exponential: the point
+    /// is a ramp the user could reconstruct, and an exponential tail makes anything past a few
+    /// days look identical to nothing at all.
     private static func decay(daysAgo: Int) -> Double {
-        max(0, 1 - Double(daysAgo) / Double(windowDays))
+        guard daysAgo > fullDays else { return 1 }
+        return max(0, 1 - Double(daysAgo - fullDays) / Double(windowDays - fullDays))
     }
 
     /// Heat per fundamental lift, 0...1, keyed by exercise id.
@@ -164,6 +203,24 @@ enum LiftMomentum {
     /// because its basket can hold lifts the strength tiers do not cover, and a lift in the basket
     /// with permanently zero heat would read as "never trained" no matter how hard it was worked.
     static func heatByExercise(
+        sets: [LiftSet],
+        estimated1RMs: [Estimated1RM],
+        limitedTo: Set<UUID>? = nil,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> [UUID: Double] {
+        doseByExercise(
+            sets: sets, estimated1RMs: estimated1RMs, limitedTo: limitedTo,
+            now: now, calendar: calendar
+        ).mapValues(saturate)
+    }
+
+    /// The faded effort sum per lift, unbounded — what `heatByExercise` saturates.
+    ///
+    /// SEPARATE because the body map needs it un-saturated: it shares each lift's dose out among
+    /// that lift's muscles and saturates per muscle, so two lifts that both work the chest add up.
+    /// Saturating first would make that sum meaningless.
+    static func doseByExercise(
         sets: [LiftSet],
         estimated1RMs: [Estimated1RM],
         limitedTo: Set<UUID>? = nil,
@@ -208,7 +265,7 @@ enum LiftMomentum {
             heat[exerciseId, default: 0] += effort.weight * recency
         }
 
-        return heat.mapValues { min(1, $0) }
+        return heat
     }
 
     /// Whole days since each fundamental last had a set. Absent from the map when the lift

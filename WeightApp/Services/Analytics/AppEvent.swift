@@ -490,6 +490,9 @@ enum AppEvent {
             // products to sell", which diverge on any day the new SKUs are not yet approved.
             "legacy_pricing_fallback": pricing.isLegacyFallback,
         ]
+        // Which offer was running: "new_user" (72 hours) or "returning_2027_01" (pre-1.2.0
+        // accounts, to Jan 5). Absent when no offer was.
+        if let cohort = pricing.offerCohort { props["offer_cohort"] = cohort }
         if let yearly = pricing.yearlyPriceValue { props["yearly_price"] = yearly }
         if let monthly = pricing.monthlyPriceValue { props["monthly_price"] = monthly }
         return props

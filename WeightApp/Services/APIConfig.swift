@@ -151,14 +151,17 @@ enum IntroOfferStateOverride {
     private static let key = "intro_offer_state_override"
 
     enum Value: String, CaseIterable, Identifiable {
-        case `default`, active, expired
+        /// `returning` forces the pre-1.2.0 promotion and its shared Jan 5 deadline (1.2.2), so the
+        /// long-window countdown can be seen on a fresh staging account.
+        case `default`, active, returning, expired
         var id: String { rawValue }
 
         var label: String {
             switch self {
-            case .default: return "Default"
-            case .active:  return "Active"
-            case .expired: return "Expired"
+            case .default:   return "Default"
+            case .active:    return "Active"
+            case .returning: return "Returning (Jan 5)"
+            case .expired:   return "Expired"
             }
         }
     }

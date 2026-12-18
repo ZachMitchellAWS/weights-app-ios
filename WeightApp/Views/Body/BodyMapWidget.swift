@@ -233,12 +233,14 @@ struct BodyMapWidget: View {
         // list, so they need real heat; left at the default they would sit permanently grey and
         // read as "never trained" however hard they had been worked.
         let scope = MuscleActivation.mappedExerciseIds
-        let heat = LiftMomentum.heatByExercise(
+        // One dose pass feeds both: saturated per lift for the list, shared out and saturated per
+        // muscle for the figure. See `MuscleActivation.regionWeights(dose:)`.
+        let dose = LiftMomentum.doseByExercise(
             sets: allSets, estimated1RMs: allEstimated1RM, limitedTo: scope
         )
-        self.heat = heat
+        self.heat = dose.mapValues(LiftMomentum.saturate)
         self.daysSince = LiftMomentum.daysSinceLastTrained(sets: allSets, limitedTo: scope)
-        self.trainingWeights = MuscleActivation.regionWeights(heat: heat)
+        self.trainingWeights = MuscleActivation.regionWeights(dose: dose)
         self.coverageWeights = MuscleActivation.coverageWeights(exerciseIds: basket.ids)
     }
 

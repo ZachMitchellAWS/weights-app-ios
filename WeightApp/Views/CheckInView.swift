@@ -438,10 +438,14 @@ struct CheckInView: View {
         Self.legacyGroupsForEveryone || allGroups.contains { $0.isCustom }
     }
 
-    /// TEMPORARY, FOR TESTING (2026-12-13): shows the legacy group menu to every account, so it
-    /// can be exercised without a pre-existing custom group. MUST BE SET BACK TO `false` before
-    /// release, which restores "custom-group accounts only".
-    private static let legacyGroupsForEveryone = true
+    /// Shows the legacy group menu to EVERY account when true; when false, only to accounts that
+    /// have a custom group.
+    ///
+    /// FALSE SINCE 1.2.2 (2026-12-14). It was true in 1.2.1, so anyone who created a group then
+    /// keeps the menu — `hasLegacyCustomGroups` also turns it on for any account with a custom
+    /// group. Set it back to true to show the menu (and with it group creation) to everyone again;
+    /// nothing else needs to change.
+    private static let legacyGroupsForEveryone = false
 
     /// The tray's title: YOUR LIFTS, or the custom group on screen.
     private var trayTitle: String {
@@ -483,7 +487,7 @@ struct CheckInView: View {
     ///
     /// AFTER IS WHAT HAPPENED PLUS WHAT IS PLANNED, so it stays correct when a session deviates:
     /// everything actually logged is in the set list already, and only the sets still ahead are
-    /// projected. `heatByExercise` accumulates `effort.weight * recency` and clamps to 1, and a set
+    /// projected. `doseByExercise` accumulates `effort.weight * recency` (no clamp since 2026-12-14), and a set
     /// logged today has `recency = decay(daysAgo: 0) = 1` — so a remaining planned set contributes
     /// exactly its planned effort's weight, and the right-hand figure is the number the Body tab
     /// would show once the session is done.
@@ -504,11 +508,13 @@ struct CheckInView: View {
             priorSets = allLiftSets
         }
 
-        let beforeHeat = LiftMomentum.heatByExercise(
+        // DOSES, NOT HEAT (2026-12-14). The figure scores muscles by summing un-saturated doses, so
+        // the projection adds planned sets to the dose and lets `regionWeights(dose:)` saturate.
+        let beforeDose = LiftMomentum.doseByExercise(
             sets: priorSets, estimated1RMs: allEstimated1RM, limitedTo: scope
         )
 
-        var afterHeat = LiftMomentum.heatByExercise(
+        var afterDose = LiftMomentum.doseByExercise(
             sets: allLiftSets, estimated1RMs: allEstimated1RM, limitedTo: scope
         )
         for item in sessionStore.items {
@@ -517,12 +523,12 @@ struct CheckInView: View {
             let gain = remaining.reduce(0.0) {
                 $0 + LiftMomentum.plannedEffort(forKey: $1).weight
             }
-            afterHeat[item.exerciseId] = min(1, (afterHeat[item.exerciseId] ?? 0) + gain)
+            afterDose[item.exerciseId, default: 0] += gain
         }
 
         return (
-            MuscleActivation.regionWeights(heat: beforeHeat),
-            MuscleActivation.regionWeights(heat: afterHeat)
+            MuscleActivation.regionWeights(dose: beforeDose),
+            MuscleActivation.regionWeights(dose: afterDose)
         )
     }
 
