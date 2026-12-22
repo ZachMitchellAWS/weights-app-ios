@@ -111,6 +111,10 @@ struct ContentView: View {
                 selectedTab = .lift
                 notificationRouter.pendingDestination = nil
             }
+            // A new user's first Lift tab means they got past the post-onboarding paywall. This
+            // view only mounts once the post-auth flow has ended, and it opens on the Lift tab.
+            // A no-op unless this install just finished onboarding — see `armFirstLiftTabSeen`.
+            if selectedTab == .lift { SyncService.shared.recordFirstLiftTabSeenIfArmed() }
         }
         .onChange(of: selectedTab) { _, newTab in
             hapticFeedback.impactOccurred()
@@ -118,6 +122,7 @@ struct ContentView: View {
             crumb.message = "Tab: \(newTab.analyticsName)"
             SentrySDK.addBreadcrumb(crumb)
             AmplitudeService.shared.track(.tabSwitched(tab: newTab.analyticsName))
+            if newTab == .lift { SyncService.shared.recordFirstLiftTabSeenIfArmed() }
         }
     }
 }

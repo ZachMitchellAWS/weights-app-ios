@@ -490,13 +490,29 @@ struct ProgramMockView: View {
 
     /// The live session. No banner, no dim, no disabled controls — there is nothing to
     /// protect the user from, because seeing the plan IS being in the session.
+    ///
+    /// DRAWN IN THE DETAIL SHEET'S STYLE (2026-12-19), both phases: the session card, then the
+    /// before/after Body Map, then the effort key — `ActiveSetPlanDetailView`'s three cards, built
+    /// from the same pieces (`SessionDetailComponents.swift`), with this tab's controls added.
+    /// Nothing about the flow changed; every control below did exactly this before.
+    ///
+    /// NO EXPAND BUTTON HERE ANY MORE. It opened the detail sheet, and this card now is that sheet.
+    /// The Lift tab's navigator keeps its own, and the receipt keeps this tab's.
     @ViewBuilder
     private var activeCard: some View {
-        if sessionStore.activePhase == .underway {
-            underwayCard
-                .overlay(alignment: .topTrailing) { setPlanExpandButton }
-        } else {
-            planningCard
+        if plan != nil {
+            VStack(spacing: 14) {
+                if sessionStore.activePhase == .underway {
+                    underwayCard
+                } else {
+                    planningCard
+                }
+                SessionBodyMapCard(
+                    beforeWeights: setPlanDetailWeights.before,
+                    afterWeights: setPlanDetailWeights.after
+                )
+                SessionEffortLegendCard()
+            }
         }
     }
 
@@ -634,172 +650,107 @@ struct ProgramMockView: View {
 
     /// Negotiable. Everything that can change the plan lives here and nowhere else, so
     /// the mutation window is only as long as the user spends deciding.
+    ///
+    /// The detail sheet's session card, with the planning controls: edit (pencil, then Cancel /
+    /// Save) in the corner the sheet's Done sits in, the plan name as the change-plan control and
+    /// a remove glyph on each row while editing, Add a lift under the rows, and Start Lifting /
+    /// Revise / Discard at the foot.
     @ViewBuilder
     private var planningCard: some View {
         if let plan {
-            VStack(spacing: 14) {
-                ZStack(alignment: .topTrailing) {
-                    VStack(spacing: 6) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(Color.appAccent)
-                            Text("Today's Session")
-                                .font(.title3.weight(.bold))
-                                .foregroundStyle(.white)
-                        }
-
-                        // FEATURE FLAG: the dated line and "Built 9:41 AM" are removed.
-                        //
-                        // Nothing keyed off the timestamp once staleness was dropped, and
-                        // with the session always being today's, neither line told the
-                        // user anything the title above did not.
-                        //
-                        // TO RESTORE: uncomment. `builtAt` is still set on every
-                        // generation, and `Self.timeFormatter` is still live (the underway
-                        // card's "Started 10:02 AM" uses it), so this block works as-is.
-                        //
-                        // Text(ProgramMockData.todayLabel)
-                        //     .font(.caption)
-                        //     .foregroundStyle(.white.opacity(0.5))
-                        //
-                        // if let builtAt {
-                        //     Text("Built \(Self.timeFormatter.string(from: builtAt))")
-                        //         .font(.caption2)
-                        //         .foregroundStyle(.white.opacity(0.35))
-                        // }
+            SessionDetailStyle.card(
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .top, spacing: 8) {
+                        SessionDetailTitle()
+                        Spacer(minLength: 8)
+                        planningEditControls
                     }
-                    .frame(maxWidth: .infinity)
 
-                    // Refresh removed. Revise still regenerates, and it does so WITH the
-                    // user's context — a bare re-roll asked the model the same question and
-                    // hoped for a different answer, which is not a thing to offer next to a
-                    // 20-second wait.
-                    //
-                    // Save takes the corner it vacated, so Cancel and Save sit at opposite
-                    // ends of the header rather than crowding one side.
+                    sessionNotes(plan)
+
+                    // Showcase only. Says nothing the card does not already contain — it is the
+                    // same ten sets, restated as one shape — so it adds colour without adding a
+                    // claim.
+                    if ShowcaseSessionOverride.isEnabled {
+                        EffortMixStrip(sequences: liveItems.map(\.sequence))
+                            .padding(.top, 12)
+                    }
+
+                    contextRecap
+                        .padding(.top, 12)
+
+                    sessionRows(editable: editingPlan)
+                        .padding(.top, 18)
+
                     if editingPlan {
-                        Button { finishEditing(save: true) } label: {
-                            Text("Save")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(Color.appAccent)
-                                .padding(6)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
+                        addLiftRow
+                            .padding(.top, 14)
                     }
+
+                    reasoningToggle(hideLabel: "Hide reasoning")
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 16)
+
+                    VStack(spacing: 10) {
+                        // Navigation, not a commit — the session is already live and the rail is
+                        // already up. Kept primary because it is still where you go next.
+                        primaryButton("Start Lifting", icon: nil) { startLifting() }
+
+                        HStack(spacing: 10) {
+                            secondaryButton("Revise") { showRevise = true }
+                            secondaryButton("Discard") { discardSession() }
+                        }
+                    }
+                    .padding(.top, 20)
                 }
-                .overlay(alignment: .topLeading) {
-                    // Paired with Refresh on the opposite corner: both are ways to change
-                    // the session, and both stay out of the body.
-                    if sessionStore.activePhase == .planning {
-                        Button {
-                            if editingPlan {
-                                finishEditing(save: false)
-                            } else {
-                                sessionStore.beginEditing()
-                                withAnimation(.easeInOut(duration: 0.2)) { editingPlan = true }
-                            }
-                        } label: {
-                            // A glyph at rest, a word while editing.
-                            //
-                            // The pencil is quiet enough to sit on a card the user is only
-                            // reading — "Edit" as text asked for attention it had not
-                            // earned. Once editing, the pair becomes Cancel / Save: those
-                            // discard or keep work, and words are unambiguous where two
-                            // icons would need to be told apart under pressure.
-                            //
-                            // "Cancel", not "Done": the edits are provisional until Save,
-                            // and a label implying completion next to a discard action is
-                            // how people lose work they thought they had kept.
-                            Group {
-                                if editingPlan {
-                                    Text("Cancel")
-                                        .font(.caption.weight(.medium))
-                                        .foregroundStyle(.white.opacity(0.55))
-                                } else {
-                                    Image(systemName: "square.and.pencil")
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(Color.appAccent)
-                                }
-                            }
-                            // On the frame, not inside the Group: a Group distributes
-                            // modifiers to each child, so the tap target would otherwise be
-                            // built twice and sized to whichever branch rendered.
+            )
+        }
+    }
+
+    /// A glyph at rest, Cancel / Save while editing.
+    ///
+    /// The pencil is quiet enough to sit on a card the user is only reading — "Edit" as text asked
+    /// for attention it had not earned. Once editing, the pair becomes Cancel / Save: those discard
+    /// or keep work, and words are unambiguous where two icons would need to be told apart under
+    /// pressure. "Cancel", not "Done": the edits are provisional until Save, and a label implying
+    /// completion next to a discard action is how people lose work they thought they had kept.
+    @ViewBuilder
+    private var planningEditControls: some View {
+        if sessionStore.activePhase == .planning {
+            if editingPlan {
+                HStack(spacing: 4) {
+                    Button { finishEditing(save: false) } label: {
+                        Text("Cancel")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.55))
                             .padding(6)
                             .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
                     }
-                }
+                    .buttonStyle(.plain)
 
-                Text(plan.summary)
-                    .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.6))
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                // Showcase only. Says nothing the card does not already contain — it is the same
-                // ten sets, restated as one shape — so it adds colour without adding a claim.
-                // Sits in the zone the removed duration line used to hold.
-                if ShowcaseSessionOverride.isEnabled {
-                    EffortMixStrip(sequences: liveItems.map(\.sequence))
-                        .padding(.horizontal, 24)
-                        .padding(.top, 2)
-                }
-
-                // Stated, not explained. The cause could be moderation or an outage, and
-                // naming either one would be wrong half the time — and would tell anyone
-                // testing the filter which of the two they hit.
-                if plan.noteOmitted {
-                    Text("Your note couldn't be used.")
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.4))
-                        .frame(maxWidth: .infinity)
-                }
-
-                // The summary above describes what was GENERATED. Once a lift is added,
-                // removed or re-planned that is no longer the whole truth, so say it —
-                // rather than let the card present an edited session as the generator's
-                // own work. Shown on the underway card too: the edit does not stop being
-                // true when lifting starts.
-                if sessionStore.wasEdited {
-                    HStack(spacing: 4) {
-                        Image(systemName: "pencil")
-                            .font(.system(size: 9, weight: .bold))
-                        Text("Edited by you")
-                            .font(.caption2.weight(.medium))
+                    Button { finishEditing(save: true) } label: {
+                        Text("Save")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Color.appAccent)
+                            .padding(6)
+                            .contentShape(Rectangle())
                     }
-                    .foregroundStyle(.white.opacity(0.4))
-                    .frame(maxWidth: .infinity)
+                    .buttonStyle(.plain)
                 }
-
-                contextRecap
-
-                Divider().overlay(Color.white.opacity(0.08))
-
-                VStack(spacing: 12) {
-                    ForEach(liveItems) { planItemRow($0, editable: editingPlan) }
+            } else {
+                Button {
+                    sessionStore.beginEditing()
+                    withAnimation(.easeInOut(duration: 0.2)) { editingPlan = true }
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.appAccent)
+                        .padding(6)
+                        .contentShape(Rectangle())
                 }
-
-                if editingPlan { addLiftRow }
-
-                reasoningToggle
-
-                // Navigation, not a commit — the session is already live and the rail is
-                // already up. Kept primary because it is still where you go next.
-                primaryButton("Start Lifting", icon: nil) { startLifting() }
-
-                HStack(spacing: 10) {
-                    secondaryButton("Revise") { showRevise = true }
-                    secondaryButton("Discard") { discardSession() }
-                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Edit session")
             }
-            .padding()
-            .frame(maxWidth: .infinity)
-            .background(surface)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .sessionCardBorder()
         }
     }
 
@@ -808,175 +759,301 @@ struct ProgramMockView: View {
     /// Committed. The lift rows are the hero and every regeneration affordance is gone —
     /// Revise and Refresh do not exist here at all, so a session cannot be rewritten out
     /// from under work already done.
+    ///
+    /// The detail sheet's session card, as it is: progress bar and set count, then the rows. The
+    /// start time, the summary and the context it was built from stay, and Resume / End Session
+    /// sit at the foot.
     @ViewBuilder
     private var underwayCard: some View {
         if let plan {
-            VStack(spacing: 16) {
-                VStack(spacing: 6) {
-                    Text("SESSION UNDERWAY")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .tracking(1.5)
+            SessionDetailStyle.card(
+                VStack(alignment: .leading, spacing: 0) {
+                    SessionDetailTitle()
 
-                    Text("\(sessionStore.completedCount) of \(sessionStore.items.count)")
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(Color.appAccent)
+                    SessionDetailProgressBar(progress: underwayProgress.fraction)
+                        .padding(.top, 12)
 
-                    if let started = sessionStore.startedLiftingAt {
-                        Text("Started \(Self.timeFormatter.string(from: started))")
-                            .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.35))
-                    }
-                }
-                .frame(maxWidth: .infinity)
-
-                // The reason the session looks the way it does. It belongs here as much
-                // as in Planning — knowing WHY you are squatting today does not stop
-                // being useful once you have started.
-                Text(plan.summary)
-                    .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.6))
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                // Stated, not explained. The cause could be moderation or an outage, and
-                // naming either one would be wrong half the time — and would tell anyone
-                // testing the filter which of the two they hit.
-                if plan.noteOmitted {
-                    Text("Your note couldn't be used.")
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.4))
-                        .frame(maxWidth: .infinity)
-                }
-
-                // The summary above describes what was GENERATED. Once a lift is added,
-                // removed or re-planned that is no longer the whole truth, so say it —
-                // rather than let the card present an edited session as the generator's
-                // own work. Shown on the underway card too: the edit does not stop being
-                // true when lifting starts.
-                if sessionStore.wasEdited {
-                    HStack(spacing: 4) {
-                        Image(systemName: "pencil")
-                            .font(.system(size: 9, weight: .bold))
-                        Text("Edited by you")
-                            .font(.caption2.weight(.medium))
-                    }
-                    .foregroundStyle(.white.opacity(0.4))
-                    .frame(maxWidth: .infinity)
-                }
-
-                VStack(spacing: 14) {
-                    ForEach(liveItems) { underwayRow($0) }
-                }
-
-                // Reasoning and context both fold away here — useful while deciding,
-                // noise once the decision is made.
-                Button {
-                    withAnimation(.easeInOut(duration: 0.25)) { expandedRationale.toggle() }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(expandedRationale ? "Hide details" : "Why these lifts?")
-                            .font(.caption.weight(.medium))
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 9, weight: .bold))
-                            .rotationEffect(.degrees(expandedRationale ? 0 : -90))
-                    }
-                    .foregroundStyle(Color.appAccent)
-                }
-                .buttonStyle(.plain)
-
-                if expandedRationale {
-                    VStack(spacing: 10) {
-                        contextRecap
-
-                        // Grid, not a stack of HStacks. Each name was intrinsically sized,
-                        // so "Squats" and "Overhead Press" pushed their rationale to
-                        // different x positions and the column read as ragged. A Grid
-                        // sizes the first column to the widest name and every rationale
-                        // then starts on the same line — no fixed width to guess at, and
-                        // it still adapts if the five lifts are ever renamed.
-                        Grid(alignment: .topLeading, horizontalSpacing: 8, verticalSpacing: 10) {
-                            ForEach(liveItems) { item in
-                                GridRow {
-                                    Text(item.exerciseName)
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(.white.opacity(0.55))
-                                        // The column is as wide as the longest name, so
-                                        // wrapping here would only ever be wrong.
-                                        .lineLimit(1)
-                                        .fixedSize()
-
-                                    Text(item.rationale)
-                                        .font(.caption2)
-                                        .foregroundStyle(.white.opacity(0.4))
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                            }
+                    HStack(spacing: 0) {
+                        Text("\(underwayProgress.logged) of \(underwayProgress.planned) sets")
+                        if let started = sessionStore.startedLiftingAt {
+                            Text("  ·  Started \(Self.timeFormatter.string(from: started))")
+                                .foregroundStyle(.white.opacity(0.35))
                         }
                     }
-                }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .padding(.top, 6)
 
-                secondaryButton("Resume on Lift tab") { startLifting() }
+                    // The reason the session looks the way it does. It belongs here as much
+                    // as in Planning — knowing WHY you are squatting today does not stop
+                    // being useful once you have started.
+                    sessionNotes(plan)
 
-                // Quiet exit. Files a receipt only if work happened — a session that
-                // logged nothing leaves no trace, same as Discard.
-                Button { endSession() } label: {
-                    Text("End Session")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.4))
-                        .padding(.vertical, 8)
+                    sessionRows(editable: false)
+                        .padding(.top, 18)
+
+                    // Reasoning and context both fold away here — useful while deciding, noise
+                    // once the decision is made.
+                    reasoningToggle(hideLabel: "Hide details")
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 16)
+
+                    if expandedRationale {
+                        contextRecap
+                            .padding(.top, 12)
+                    }
+
+                    VStack(spacing: 2) {
+                        secondaryButton("Resume on Lift tab") { startLifting() }
+
+                        // Quiet exit. Files a receipt only if work happened — a session that
+                        // logged nothing leaves no trace, same as Discard.
+                        Button { endSession() } label: {
+                            Text("End Session")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.white.opacity(0.4))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.top, 20)
                 }
-                .buttonStyle(.plain)
-            }
-            .padding()
-            .frame(maxWidth: .infinity)
-            .background(surface)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .sessionCardBorder()
+            )
         }
     }
 
-    /// Enlarged row: bigger icon, bigger tiles, explicit completion mark.
-    private func underwayRow(_ item: MockPlanItem) -> some View {
-        HStack(spacing: 12) {
-            Image(item.icon)
-                .resizable().scaledToFit()
-                .frame(width: 30, height: 30)
-                .foregroundStyle(item.isFinished ? Color.appAccent : .white.opacity(0.65))
+    /// Sets logged against sets planned, as the detail sheet counts them.
+    ///
+    /// CLAMPED PER LIFT, for the sheet's reason: a seventh set on a six-set plan is recorded
+    /// honestly, and an unclamped total would print "19 of 18 sets" and overfill the bar.
+    private var underwayProgress: (logged: Int, planned: Int, fraction: Double) {
+        let planned = liveItems.reduce(0) { $0 + $1.totalSets }
+        let logged = liveItems.reduce(0) { $0 + min($1.completedSets, $1.totalSets) }
+        return (logged, planned, planned > 0 ? Double(logged) / Double(planned) : 0)
+    }
 
+    // MARK: - Session card pieces
+
+    /// The generator's summary, and the two notices that qualify it.
+    @ViewBuilder
+    private func sessionNotes(_ plan: MockDayPlan) -> some View {
+        Text(plan.summary)
+            .font(.system(size: 13))
+            .foregroundStyle(.white.opacity(0.6))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 10)
+
+        // Stated, not explained. The cause could be moderation or an outage, and
+        // naming either one would be wrong half the time — and would tell anyone
+        // testing the filter which of the two they hit.
+        if plan.noteOmitted {
+            Text("Your note couldn't be used.")
+                .font(.caption2)
+                .foregroundStyle(.white.opacity(0.4))
+                .padding(.top, 6)
+        }
+
+        // The summary above describes what was GENERATED. Once a lift is added,
+        // removed or re-planned that is no longer the whole truth, so say it —
+        // rather than let the card present an edited session as the generator's
+        // own work. Shown on the underway card too: the edit does not stop being
+        // true when lifting starts.
+        if sessionStore.wasEdited {
+            HStack(spacing: 4) {
+                Image(systemName: "pencil")
+                    .font(.system(size: 9, weight: .bold))
+                Text("Edited by you")
+                    .font(.caption2.weight(.medium))
+            }
+            .foregroundStyle(.white.opacity(0.4))
+            .padding(.top, 6)
+        }
+    }
+
+    /// The lift rows, in the generator's order.
+    private func sessionRows(editable: Bool) -> some View {
+        let items = liveItems
+        return VStack(spacing: SessionDetailStyle.rowGap) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                sessionRow(item, isLast: index == items.count - 1, editable: editable)
+            }
+        }
+    }
+
+    /// Ring heights the rows have measured, by lift name, for the connector — see `sessionRow`.
+    @State private var sessionRowHeights: [String: CGFloat] = [:]
+    private static let ringSize: CGFloat = 50
+
+    /// The detail sheet's row — ringed icon and connector, name, reason, tiles — plus the plan line
+    /// this tab has always shown, which becomes the change-plan control while editing.
+    ///
+    /// THE CONNECTOR IS STRETCHED TO THE ROW. The sheet's rows are about ring-high, so its
+    /// connector is just the gap; these carry a plan line and grow while editing, so the row
+    /// measures itself and the line hangs the rest of the way to the next ring.
+    private func sessionRow(_ item: MockPlanItem, isLast: Bool, editable: Bool) -> some View {
+        // Editing is a Planning-phase affordance. Once Underway the session stops being
+        // negotiable — the same boundary Revise and Refresh sit behind.
+        let canEdit = editable && sessionStore.activePhase == .planning
+        let rowHeight = sessionRowHeights[item.exerciseName] ?? Self.ringSize
+
+        return HStack(alignment: .top, spacing: 12) {
+            SessionRowIcon(
+                icon: item.icon,
+                complete: item.isFinished,
+                isLast: isLast,
+                connectorLength: max(0, rowHeight - Self.ringSize) + SessionDetailStyle.rowGap
+            )
+
+            // NAME AND TILES SHARE THE TOP LINE; the reason and the plan line run the full width
+            // beneath them. With the tiles in their own column the two text lines were held to the
+            // gap between icon and tiles and truncated, while the space under the tiles sat empty.
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    // Was `.body`, which wrapped "Overhead Press" onto two lines once the
-                    // 30pt icon and the tiles had taken their share of the row. A step
-                    // down fits the longest of the five, and `minimumScaleFactor` absorbs
-                    // the rest rather than truncating a lift name.
+                HStack(alignment: .center, spacing: 6) {
                     Text(item.exerciseName)
-                        .font(.subheadline.weight(.semibold))
+                        .font(.bebasNeue(size: 20))
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                        .minimumScaleFactor(0.75)
 
-                    if item.isFinished {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.caption)
-                            .foregroundStyle(Color.appAccent)
+                    Spacer(minLength: 6)
+
+                    sessionTiles(item)
+
+                    // Hidden on the last remaining lift: an empty session is not a state this
+                    // tab can render, and "none of this" is what Discard is for.
+                    if canEdit, sessionStore.items.count > 1, let exerciseId = item.exerciseId {
+                        Button {
+                            sessionStore.removeLift(exerciseId: exerciseId)
+                            refreshPlanFromStore()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.35))
+                                .padding(6)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Remove \(item.exerciseName)")
                     }
                 }
 
-                Text("\(item.planName) · \(item.completedSets) of \(item.totalSets) sets")
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.45))
+                planLine(item, canEdit: canEdit)
+                    .padding(.top, 1)
+
+                // BEHIND "WHY THESE LIFTS?", as it always was on this tab: inline on every row it
+                // was too much text on a card whose job is the plan. The sheet shows them inline;
+                // it is the screen you open to read everything.
+                //
+                // The showcase surfaces exactly one inline — Bench, the lift that also owns the
+                // single amber progress square, so the strongest evidence and the brightest element
+                // land on the same row.
+                //
+                // The generator's own line, verbatim — the same field the sheet reads. No line
+                // limit: it has the card's full width, and a reason cut off mid-sentence says less
+                // than none.
+                if expandedRationale || showcaseMicroLine(item) {
+                    Text(item.rationale)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.45))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 2)
+                }
             }
-
-            Spacer(minLength: 8)
-
-            EffortSquares(
-                sequence: item.sequence,
-                loggedEfforts: item.loggedEfforts,
-                completed: item.completedSets,
-                side: 20
-            )
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            sessionRowHeights[item.exerciseName] = height
+        }
+    }
+
+    /// "Why these lifts?" — opens every row's reason (and, underway, the context recap).
+    ///
+    /// The chevron points right when collapsed (there is more to open) and up when expanded (this
+    /// closes it).
+    private func reasoningToggle(hideLabel: String) -> some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.25)) { expandedRationale.toggle() }
+        } label: {
+            HStack(spacing: 4) {
+                Text(expandedRationale ? hideLabel : "Why these lifts?")
+                    .font(.caption.weight(.medium))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .rotationEffect(.degrees(expandedRationale ? 180 : -90))
+            }
+            .foregroundStyle(Color.appAccent)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Whether this row shows its reasoning inline without the toggle. Showcase only.
+    private func showcaseMicroLine(_ item: MockPlanItem) -> Bool {
+        ShowcaseSessionOverride.isEnabled && item.exerciseName == "Bench Press"
+    }
+
+    /// The set plan's name, with the outcome when there is one ("Standard · Landed").
+    ///
+    /// While editing, the plan name becomes the control. A separate "change plan" button would
+    /// add a third tap target to a row that already has two; making the thing you want to change
+    /// the thing you tap is both smaller and more obvious. It opens the catalog rather than a menu
+    /// of names: a set plan IS a sequence of efforts, and "Wave Loading" or "Ladders" does not say
+    /// what you are picking — the catalog draws those sequences.
+    @ViewBuilder
+    private func planLine(_ item: MockPlanItem, canEdit: Bool) -> some View {
+        if canEdit, let exerciseId = item.exerciseId {
+            Button {
+                planEditTarget = PlanEditTarget(id: exerciseId)
+            } label: {
+                HStack(spacing: 3) {
+                    Text(item.planName)
+                        .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                }
+                .foregroundStyle(Color.appAccent.opacity(0.85))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } else {
+            HStack(spacing: 0) {
+                Text(item.planName.uppercased())
+                    .foregroundStyle(.white.opacity(0.3))
+                if let label = item.outcome.label {
+                    Text("  ·  \(label.uppercased())")
+                        .foregroundStyle(item.outcome.isAccent ? Color.appAccent : .white.opacity(0.45))
+                }
+            }
+            .font(.system(size: 9, weight: .bold))
+            .tracking(0.8)
+            .lineLimit(1)
+        }
+    }
+
+    /// The sheet's strip: one 14pt tile per planned set, filled where logged.
+    ///
+    /// Tighter spacing on a card holding a plan longer than six, which keeps an eight-set strip
+    /// from crowding the lift name off the row on a 375pt phone. One spacing for the whole card,
+    /// so strips stay comparable to each other.
+    ///
+    /// The showcase keeps its photographed treatment: every tile filled in its planned colour, lit.
+    private func sessionTiles(_ item: MockPlanItem) -> some View {
+        let showcase = ShowcaseSessionOverride.isEnabled
+        let longest = liveItems.map(\.sequence.count).max() ?? 0
+        return EffortSquares(
+            sequence: item.sequence,
+            loggedEfforts: showcase ? [] : item.loggedEfforts,
+            completed: showcase ? item.sequence.count : item.completedSets,
+            side: SessionDetailStyle.tileSide,
+            spacing: longest > 6 ? 3 : SessionDetailStyle.tileSpacing,
+            radius: 3,
+            glow: showcase
+        )
+        .fixedSize()
     }
 
     // MARK: - 4. Failed
@@ -1180,25 +1257,6 @@ struct ProgramMockView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private var reasoningToggle: some View {
-        Button {
-            withAnimation(.easeInOut(duration: 0.25)) { expandedRationale.toggle() }
-        } label: {
-            HStack(spacing: 4) {
-                Text(expandedRationale ? "Hide reasoning" : "Why these lifts?")
-                    .font(.caption.weight(.medium))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
-                    // Right when collapsed (there is more to open), up when expanded (this
-                    // closes it). It sat at 0 while expanded — still pointing down, i.e.
-                    // "more below" — directly beside the words "Hide reasoning".
-                    .rotationEffect(.degrees(expandedRationale ? 180 : -90))
-            }
-            .foregroundStyle(Color.appAccent)
-        }
-        .buttonStyle(.plain)
-    }
-
     /// Re-read the plan from the store after an edit.
     ///
     /// `plan` is the view's copy and `liveItems` maps over it, so mutating the store alone
@@ -1281,155 +1339,6 @@ struct ProgramMockView: View {
             creditedSets: creditedSetsToday(for: lift.id)
         )
         refreshPlanFromStore()
-    }
-
-    /// Tile size for every row on this card, from the longest plan in the session.
-    ///
-    /// Card-wide rather than per-row so the strips stay comparable to each other; see
-    /// `PlanTileMetrics`. Reads `liveItems` so a plan swapped mid-session resizes the whole
-    /// card rather than leaving one row at a size the others no longer use.
-    /// Icon slot for a lift row.
-    ///
-    /// Bigger in the showcase, and gated there for a measured reason: `planItemRow` is shared
-    /// with real sessions, where the worst case is an 8-set plan whose strip leaves the lift name
-    /// 121pt. "Overhead Press" needs 113.1pt, so a 30pt slot there would cut the margin to 0.4pt
-    /// and a 34pt one would truncate. The showcase tops out at a 4-set plan, which leaves 139pt.
-    private var rowIconSlot: CGFloat { ShowcaseSessionOverride.isEnabled ? 34 : 22 }
-
-    /// Drawn glyph size within that slot.
-    ///
-    /// In the showcase these carry the same proportions the upsell's Smart Sessions page uses
-    /// (Bench 30/34, Deadlifts 34/34, Overhead 38/34) — optical corrections for line art whose
-    /// stroke density and surrounding whitespace differ, so the three read as one weight. Scaled
-    /// off the slot rather than hardcoded, so changing the slot keeps the ratios.
-    private func rowIconSize(_ item: MockPlanItem) -> CGFloat {
-        guard ShowcaseSessionOverride.isEnabled else { return rowIconSlot }
-        switch item.exerciseName {
-        case "Bench Press":    return rowIconSlot * 30 / 34
-        case "Overhead Press": return rowIconSlot * 38 / 34
-        default:               return rowIconSlot
-        }
-    }
-
-    /// Whether this row shows its reasoning inline without the toggle. Showcase only.
-    private func showcaseMicroLine(_ item: MockPlanItem) -> Bool {
-        ShowcaseSessionOverride.isEnabled && item.exerciseName == "Bench Press"
-    }
-
-    /// Hangs the reasoning line under the lift name rather than under the icon. Derived, so it
-    /// follows the icon slot instead of drifting when that changes.
-    private var rationaleIndent: CGFloat { rowIconSlot + 8 + 2 }
-
-    private var planTileSide: CGFloat {
-        PlanTileMetrics.side(forLongestPlan: liveItems.map(\.sequence.count).max() ?? 0)
-    }
-
-    private func planItemRow(_ item: MockPlanItem, editable: Bool = false) -> some View {
-        // Editing is a Planning-phase affordance. Once Underway the session stops being
-        // negotiable — the same boundary Revise and Refresh sit behind.
-        let canEdit = editable && sessionStore.activePhase == .planning
-
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(item.icon)
-                    .resizable().scaledToFit()
-                    .frame(width: rowIconSize(item), height: rowIconSize(item))
-                    // Constant slot around a varying glyph, so the lift names stay aligned with
-                    // each other however the per-lift sizes are tuned.
-                    .frame(width: rowIconSlot, height: rowIconSlot)
-                    .foregroundStyle(item.completedSets > 0 ? Color.appAccent : .white.opacity(0.6))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        // No `minimumScaleFactor` here: it shrank only the long names,
-                        // so "Overhead Press" rendered visibly smaller than "Squats" in
-                        // the same list. Fixed size plus layout priority instead — the
-                        // name is the thing that must not give, so the status pill and
-                        // the tiles yield to it.
-                        Text(item.exerciseName)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .layoutPriority(2)
-
-                        if let label = item.outcome.label {
-                            StatusPill(text: label, isAccent: item.outcome.isAccent)
-                                .layoutPriority(1)
-                        }
-                    }
-
-                    if canEdit, let exerciseId = item.exerciseId {
-                        // The plan name becomes the control. A separate "change plan"
-                        // button would add a third tap target to a row that already has
-                        // two; making the thing you want to change the thing you tap is
-                        // both smaller and more obvious.
-                        //
-                        // Opens the catalog rather than a menu of names. A set plan IS a
-                        // sequence of efforts, and "Wave Loading" or "Ladders" does not say
-                        // what you are picking — the catalog draws those sequences, which
-                        // is the only way to choose between them on sight.
-                        Button {
-                            planEditTarget = PlanEditTarget(id: exerciseId)
-                        } label: {
-                            HStack(spacing: 3) {
-                                Text(item.planName)
-                                    .font(.caption2)
-                                    .lineLimit(1)
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 8, weight: .bold))
-                            }
-                            .foregroundStyle(Color.appAccent.opacity(0.85))
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    } else {
-                        // Plan name only. `item.detail` used to trail it — "· 1 of 6 sets" —
-                        // which did not fit beside a long lift name, and doubled the plan
-                        // name once crediting rewrote `detail` to include it. The tiles to
-                        // the right already show how far through the plan the lift is.
-                        Text(item.planName)
-                            .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.45))
-                            .lineLimit(1)
-                    }
-                }
-
-                Spacer(minLength: 6)
-
-                PlanTile(item: item,
-                         side: planTileSide,
-                         glow: ShowcaseSessionOverride.isEnabled,
-                         saturated: ShowcaseSessionOverride.isEnabled)
-
-                // Hidden on the last remaining lift: an empty session is not a state this
-                // tab can render, and "none of this" is what Discard is for.
-                if canEdit, sessionStore.items.count > 1, let exerciseId = item.exerciseId {
-                    Button {
-                        sessionStore.removeLift(exerciseId: exerciseId)
-                        refreshPlanFromStore()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.35))
-                            .padding(6)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            // Normally the reasoning lives behind "Why these lifts?". The showcase surfaces
-            // exactly one of them inline — Bench, the lift that also owns the single amber
-            // progress square, so the strongest evidence and the brightest element land on the
-            // same row. All three inline would turn the card back into a list.
-            if expandedRationale || showcaseMicroLine(item) {
-                Text(item.rationale)
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.4))
-                    .padding(.leading, rationaleIndent)
-            }
-        }
     }
 
     /// One labelled row of chips. Both groups feed the same `context.chips` set — the

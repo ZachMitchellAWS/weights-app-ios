@@ -24,4 +24,20 @@ final class NotificationRouter: ObservableObject {
     @Published var pendingDestination: Destination?
 
     private init() {}
+
+    /// Where a tapped BACKEND push lands.
+    ///
+    /// READ FROM THE PAYLOAD, NOT ASSUMED, so a push can choose its own landing later. The backend
+    /// would add a top-level `destination` string beside `aps` (it sends none today); a new value
+    /// becomes a new `Destination` case here, handled where `.liftTab` is (`ContentView`, and the
+    /// post-onboarding paywall note in `WeightAppApp`).
+    ///
+    /// Missing or unknown → the Lift tab. That is right for the tier nudge ("log one set per
+    /// lift"), and it means a build too old to know a future value still lands somewhere sensible.
+    static func destination(forRemotePayload userInfo: [AnyHashable: Any]) -> Destination {
+        switch userInfo["destination"] as? String {
+        case "lift": return .liftTab
+        default: return .liftTab
+        }
+    }
 }

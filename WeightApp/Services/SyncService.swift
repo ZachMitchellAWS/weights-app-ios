@@ -398,6 +398,57 @@ class SyncService: ObservableObject {
         }
     }
 
+    // MARK: - First Lift tab arrival
+
+    /// Set when THIS install completes onboarding; cleared once the arrival is captured.
+    private static let firstLiftTabArmedKey = "firstLiftTabSeenArmed"
+    /// The captured arrival time, held until the backend has it.
+    private static let firstLiftTabPendingValueKey = "firstLiftTabSeenPendingValue"
+
+    /// Called from `AuthViewModel.markOnboardingComplete()`.
+    ///
+    /// ARMED ONLY BY THE NEW-USER FLOW. Since 1.2.2 the post-onboarding paywall has no X, so the
+    /// first Lift tab after onboarding means the user got past it — by purchasing, the welcome
+    /// email's link, a notification tap, or a relaunch. An existing account opening the Lift tab
+    /// means nothing of the kind, so it is never armed and never sends `firstLiftTabSeenAt`.
+    func armFirstLiftTabSeen() {
+        UserDefaults.standard.set(true, forKey: Self.firstLiftTabArmedKey)
+    }
+
+    /// Called whenever the Lift tab shows (`ContentView`). Captures the time once, then sends it.
+    ///
+    /// CAPTURED BEFORE SENDING, so an offline arrival keeps its real time: the value waits in
+    /// UserDefaults and `syncFirstLiftTabSeenIfNeeded` retries it on later launches.
+    func recordFirstLiftTabSeenIfArmed() {
+        let defaults = UserDefaults.standard
+        guard defaults.bool(forKey: Self.firstLiftTabArmedKey) else { return }
+        if defaults.string(forKey: Self.firstLiftTabPendingValueKey) == nil {
+            defaults.set(Date().toUTCDateTimeString(), forKey: Self.firstLiftTabPendingValueKey)
+        }
+        defaults.set(false, forKey: Self.firstLiftTabArmedKey)
+        Task { await syncFirstLiftTabSeenIfNeeded() }
+    }
+
+    /// Pushes a captured `firstLiftTabSeenAt`, clearing it only on success. The backend keeps the
+    /// first value it receives, so a retry or a second install cannot move it.
+    ///
+    /// Same shape as `syncOnboardingCompleteIfNeeded`, and for the same reason it stays off the
+    /// shared user-properties retry queue: that rebuilds the request from the model and could
+    /// send this for accounts that never went through the new-user flow.
+    func syncFirstLiftTabSeenIfNeeded() async {
+        guard let value = UserDefaults.standard.string(forKey: Self.firstLiftTabPendingValueKey) else { return }
+        SyncLogger.sync.info("syncFirstLiftTabSeenIfNeeded: pushing firstLiftTabSeenAt=\(value)")
+        do {
+            var request = UserPropertiesRequest()
+            request.firstLiftTabSeenAt = value
+            _ = try await APIService.shared.updateUserProperties(request)
+            UserDefaults.standard.removeObject(forKey: Self.firstLiftTabPendingValueKey)
+            SyncLogger.sync.info("syncFirstLiftTabSeenIfNeeded: success")
+        } catch {
+            SyncLogger.sync.error("Failed to sync first Lift tab arrival: \(error.localizedDescription)")
+        }
+    }
+
     func updateChangePlates(_ plates: [Double]) async {
         do {
             let request = UserPropertiesRequest(availableChangePlates: plates)

@@ -86,6 +86,8 @@ class AuthViewModel: ObservableObject {
         // Record onboarding completion on the backend (push-only). The pending flag persists so an
         // offline completion re-pushes on next launch. Existing users never hit this path.
         SyncService.shared.markOnboardingCompletePending()
+        // Arms the one-off "reached the Lift tab" record — see `armFirstLiftTabSeen`.
+        SyncService.shared.armFirstLiftTabSeen()
         Task { await SyncService.shared.syncOnboardingCompleteIfNeeded() }
     }
 

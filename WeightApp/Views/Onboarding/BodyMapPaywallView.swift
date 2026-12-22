@@ -449,6 +449,10 @@ struct BodyMapPaywallView: View {
 
     // MARK: - Close
 
+    /// The post-onboarding slot's X waits and fades in (1.2.1's behaviour); every other slot's is
+    /// there from the first frame. See the note on `closeButton`'s `.disabled`.
+    private var fadesInClose: Bool { source == .postOnboarding }
+
     /// The way off the screen.
     ///
     /// IN THE CORNER, NOT UNDER THE CTA. This was a full-width "Not now" below the subscribe
@@ -486,18 +490,21 @@ struct BodyMapPaywallView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // THERE FROM THE FIRST FRAME (2026-12-14). It used to wait 3s and fade in over 2s, so the
-        // way out was not the first thing offered. Now the reader can leave at any moment. This
-        // only matters off the post-onboarding slot, which draws no X at all. `closeOpacity` and
-        // its delay still drive the scroll hint below the hero, which is why they remain.
-        .disabled(isProcessing)
+        // POST-ONBOARDING: FADES IN, AS IN 1.2.1 (restored 2026-12-19). It waits, then fades in on
+        // `closeOpacity`, and is not tappable while still arriving — a control at 10% opacity that
+        // already works is worse than one that visibly is not ready. 1.2.2 drew no X on this slot
+        // at all, which left a reader with no way out but buying or quitting.
+        //
+        // EVERY OTHER SLOT: THERE FROM THE FIRST FRAME (2026-12-14). Those are opened from a CTA,
+        // so the reader chose to be here and the way back is offered at once.
+        .disabled(isProcessing || (fadesInClose && closeOpacity < 1))
         // GONE WHILE THE PAYMENT SHEET IS UP (2026-12-11). Not on `isProcessing` alone: the button
         // spins for a beat before StoreKit's sheet appears, and hiding on the tap took the X away
         // during that wait. The sheet is a system overlay that makes the scene inactive, so the X
         // goes when that happens during a purchase, and stays gone until the purchase ends —
         // through the confirmation after a success (the paywall then closes), or back on cancel or
         // failure, when `isProcessing` clears.
-        .opacity(paymentSheetShown ? 0 : 1)
+        .opacity(paymentSheetShown ? 0 : (fadesInClose ? closeOpacity : 1))
         .animation(.easeOut(duration: 0.2), value: paymentSheetShown)
         .accessibilityHidden(paymentSheetShown)
         .onChange(of: scenePhase) { _, phase in
@@ -539,13 +546,7 @@ struct BodyMapPaywallView: View {
                     // already right and a real row would push the headline down by its own height.
                     // An overlay occupies no space: the X sits in the header's empty top-left
                     // corner, as it did, and leaves the screen with it.
-                    // NO WAY OUT STRAIGHT AFTER ONBOARDING (2026-12-14). On `.postOnboarding` the X is
-                    // not drawn at all: the only exits are purchasing or quitting the app, and a
-                    // relaunch skips this screen because onboarding is already marked complete by
-                    // then. Every other presentation, from a CTA anywhere in the app, keeps the X.
-                    .overlay(alignment: .topLeading) {
-                        if source != .postOnboarding { closeButton }
-                    }
+                    .overlay(alignment: .topLeading) { closeButton }
 
                 BMHeroShowcase(beats: heroBeats ?? BMBeat.all(customisedFor: personalLifts))
                     .onAppear { if heroBeats == nil { heroBeats = BMBeat.all(customisedFor: personalLifts) } }
@@ -594,14 +595,19 @@ struct BodyMapPaywallView: View {
                     .opacity(sectionOpacity[3])
                     .bmTrack(.weekPreview, seen: markSectionViewed)
 
-                BMPremiumStackList()
+                BMSmallStepsCard()
                     .padding(.top, 28)
                     .opacity(sectionOpacity[4])
+                    .bmTrack(.smallSteps, seen: markSectionViewed)
+
+                BMPremiumStackList()
+                    .padding(.top, 28)
+                    .opacity(sectionOpacity[5])
                     .bmTrack(.everythingInPremium, seen: markSectionViewed)
 
                 BMPriceAnchor(yearlyPrice: yearlyPriceText, perMonth: perMonthText)
                     .padding(.top, 28)
-                    .opacity(sectionOpacity[5])
+                    .opacity(sectionOpacity[6])
                     .bmTrack(.priceAnchor, seen: markSectionViewed)
             }
             .padding(.horizontal, Self.hMargin)
@@ -1060,6 +1066,10 @@ enum BMSection: String, CaseIterable {
     /// ORDER HERE MATCHES THE ORDER ON SCREEN, because `allCases.enumerated()` is what times the
     /// entrance stagger — a case out of place would fade a lower section in before a higher one.
     case weekPreview = "week_preview"
+    /// Small, steady progress on the five foundation lifts (2026-12-19). Between Smart Sessions and
+    /// the premium list, so the screen goes: what it knows, what it guarantees, what it plans, what
+    /// that adds up to, what is included, what it costs.
+    case smallSteps = "small_steps"
     case everythingInPremium = "everything_in_premium"
     case priceAnchor = "price_anchor"
 }
@@ -1230,6 +1240,24 @@ private enum BMCopy {
     /// from real muscle data; this one is invented, because a reader here has no history. Marking
     /// the difference is what keeps the hero's honesty worth something.
     static let weekPreviewTag = "PREVIEW"
+
+    // MARK: Small steps — steady progress on the foundation
+
+    /// THE PROCESS, NOT THE OUTCOME. Every other section sells a feature; this one sells the way of
+    /// training the features exist for: the same five lifts, a little more each week. No
+    /// "transform", no before-and-after body — a promise about effort is one the reader can keep.
+    static let stepsTitle = "SMALL WINS, EVERY WEEK"
+    /// Split so the habit itself can be amber, the way "Smart Session" is in the section above.
+    static let stepsLeadPrefix = "Master five foundational lifts and "
+    static let stepsLeadAccent = "add a little each week"
+    static let stepsLeadSuffix = ". Small, steady progress is what becomes real strength."
+    static let stepsChartTitle = "BEST SET, WEEK BY WEEK"
+    static let stepsWeekFirst = "WEEK 1"
+    static let stepsWeekLast = "WEEK 12"
+    static let stepsFoundation = "THE FOUNDATION"
+    /// Marks the chart as an illustration, as the Smart Sessions card does: a reader here has
+    /// logged nothing, so no number on it can be theirs.
+    static let stepsTag = "EXAMPLE"
 
     // MARK: Guarantee — unchanged from the shipping paywall
 
@@ -3094,6 +3122,239 @@ private struct BMSmartSessionCard: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .overlay(Capsule().strokeBorder(BMSpec.gold.opacity(0.4), lineWidth: 1))
+    }
+}
+
+// MARK: Section C3 — small steps
+
+/// The process the app is built around: the same five foundational lifts, a little more each week.
+///
+/// A STAIRCASE, NOT A CURVE. Twelve weekly bars for one lift's best set, each a small step above the
+/// last, with two flat weeks left in — real progress stalls, and a chart that never does reads as
+/// an advert. The gain only looks large at the end, which is the point being made: no single week
+/// is impressive, the year is.
+///
+/// THE TIER LINE IS ADVANCED, IN ITS OWN GREEN. The app's tier colours are the ones the reader will
+/// meet on the Lift tab, and on this screen green already means progress; teal (Intermediate)
+/// already means a gap. The chart crosses it two weeks from the end, so the payoff lands where the
+/// eye finishes reading.
+///
+/// THE BARS GROW IN ONCE, when the card first scrolls into view, left to right. Under Reduce Motion
+/// they are simply there. Every number is invented, and the EXAMPLE tag says so.
+private struct BMSmallStepsCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 0 until the card appears, then animated to 1. Each bar reads its own staggered share.
+    @State private var grown: Double = 0
+
+    /// Bench Press best set (e1RM, lb), one per week. +2.5 most weeks, two flat ones.
+    private static let weeks: [Double] = [155, 157.5, 160, 160, 162.5, 165, 167.5, 170, 170, 175, 180, 185]
+    private static let floor: Double = 140
+    private static let ceiling: Double = 192
+    private static let tierLine: Double = 175
+    private static let tier: StrengthTier = .advanced
+    private static let chartHeight: CGFloat = 116
+
+    private static let foundation = [
+        ("DeadliftIcon", "Deadlifts"), ("SquatIcon", "Squats"), ("BenchPressIcon", "Bench Press"),
+        ("BarbellRowIcon", "Barbell Rows"), ("OverheadPressIcon", "Overhead Press"),
+    ]
+
+    private var gain: Int { Int((Self.weeks.last ?? 0) - (Self.weeks.first ?? 0)) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(BMCopy.stepsTitle)
+                .font(.system(size: 11, weight: .bold))
+                .tracking(1.3)
+                .foregroundStyle(BMSpec.gold)
+                .accessibilityAddTraits(.isHeader)
+
+            (
+                Text(BMCopy.stepsLeadPrefix).foregroundStyle(BMPalette.textSecondary)
+                + Text(BMCopy.stepsLeadAccent).foregroundStyle(BMSpec.gold)
+                + Text(BMCopy.stepsLeadSuffix).foregroundStyle(BMPalette.textSecondary)
+            )
+            .font(.inter(size: 13))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 6)
+
+            card.padding(.top, 12)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear {
+            guard grown == 0 else { return }
+            if reduceMotion { grown = 1 } else {
+                withAnimation(.easeOut(duration: 1.4)) { grown = 1 }
+            }
+        }
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            chart.padding(.top, 14)
+            axis.padding(.top, 6)
+
+            Divider().overlay(BMPalette.demoCardBorder.opacity(0.5)).padding(.vertical, 12)
+
+            foundationRow
+        }
+        .padding(14)
+        .background(BMPalette.card)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(BMPalette.cardBorder, lineWidth: 1))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            "Example: a bench press best set rising from \(Int(Self.weeks.first ?? 0)) to "
+            + "\(Int(Self.weeks.last ?? 0)) pounds over twelve weeks, a little each week, crossing "
+            + "the \(Self.tier.title) tier. Built on five foundational lifts: deadlifts, squats, bench "
+            + "press, barbell rows and overhead press."
+        )
+    }
+
+    /// The lift and the gain. The gain is the only big number on the card, and it is the sum of
+    /// twelve small ones.
+    private var header: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Image("BenchPressIcon")
+                .resizable().scaledToFit()
+                .frame(width: 22, height: 22)
+                .foregroundStyle(BMSpec.gold)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Bench Press")
+                    .font(.interSemiBold(size: 13))
+                    .foregroundStyle(BMSpec.sessionLine)
+                Text(BMCopy.stepsChartTitle)
+                    .font(.system(size: 8.5, weight: .bold))
+                    .tracking(0.9)
+                    .foregroundStyle(BMPalette.textMuted)
+            }
+
+            Spacer(minLength: 8)
+
+            Text("+\(gain) LB")
+                .font(.bebasNeue(size: 30))
+                .foregroundStyle(BMSpec.gold)
+                .opacity(grown)
+        }
+    }
+
+    private var chart: some View {
+        GeometryReader { geo in
+            let count = Self.weeks.count
+            let gap: CGFloat = 5
+            let barWidth = (geo.size.width - gap * CGFloat(count - 1)) / CGFloat(count)
+            let lineY = y(Self.tierLine, in: geo.size.height)
+
+            ZStack(alignment: .topLeading) {
+                HStack(alignment: .bottom, spacing: gap) {
+                    ForEach(0..<count, id: \.self) { index in
+                        bar(index, height: geo.size.height - y(Self.weeks[index], in: geo.size.height))
+                            .frame(width: barWidth)
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .bottomLeading)
+
+                // The tier line, dashed, in the tier's own colour, with its name riding on it.
+                Path { path in
+                    path.move(to: CGPoint(x: 0, y: lineY))
+                    path.addLine(to: CGPoint(x: geo.size.width, y: lineY))
+                }
+                .stroke(Self.tier.color.opacity(0.75), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+
+                Text(Self.tier.title.uppercased())
+                    .font(.system(size: 8, weight: .heavy))
+                    .tracking(0.8)
+                    .foregroundStyle(Self.tier.color)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(BMPalette.card))
+                    .overlay(Capsule().strokeBorder(Self.tier.color.opacity(0.5), lineWidth: 1))
+                    .offset(x: 0, y: lineY - 9)
+            }
+        }
+        .frame(height: Self.chartHeight)
+    }
+
+    /// One week. Brighter as the weeks go on, and the last one lit: the eye travels the climb.
+    private func bar(_ index: Int, height: CGFloat) -> some View {
+        let count = Double(Self.weeks.count)
+        let isLast = index == Self.weeks.count - 1
+        let progress = Double(index) / (count - 1)
+        // Staggered growth: bar i starts its rise a little after bar i-1.
+        let start = Double(index) / count * 0.55
+        let share = min(max((grown - start) / (1 - start), 0), 1)
+        let crossed = Self.weeks[index] >= Self.tierLine
+
+        return VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 3)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            BMSpec.gold.opacity(0.35 + 0.65 * progress),
+                            BMSpec.gold.opacity(0.15 + 0.35 * progress),
+                        ],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                )
+                .overlay(alignment: .top) {
+                    // A tier-coloured cap on the weeks above the line: where the step paid off.
+                    if crossed {
+                        UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 3)
+                            .fill(Self.tier.color)
+                            .frame(height: 3)
+                    }
+                }
+                .frame(height: max(2, height * share))
+                .shadow(color: isLast ? BMSpec.gold.opacity(0.55 * share) : .clear, radius: 8)
+        }
+    }
+
+    private var axis: some View {
+        HStack {
+            Text(BMCopy.stepsWeekFirst)
+            Spacer()
+            Text(BMCopy.stepsWeekLast)
+        }
+        .font(.system(size: 8.5, weight: .bold))
+        .tracking(0.8)
+        .foregroundStyle(BMPalette.textMuted)
+    }
+
+    /// The five lifts all of it is built on, with the tag that marks the chart as an example.
+    private var foundationRow: some View {
+        HStack(alignment: .center, spacing: 0) {
+            VStack(alignment: .leading, spacing: 7) {
+                Text(BMCopy.stepsFoundation)
+                    .font(.system(size: 8.5, weight: .bold))
+                    .tracking(0.9)
+                    .foregroundStyle(BMPalette.textMuted)
+                HStack(spacing: 12) {
+                    ForEach(Self.foundation.indices, id: \.self) { index in
+                        Image(Self.foundation[index].0)
+                            .resizable().scaledToFit()
+                            .frame(width: 22, height: 22)
+                            .foregroundStyle(BMSpec.gold)
+                    }
+                }
+            }
+            Spacer(minLength: 8)
+            Text(BMCopy.stepsTag)
+                .font(.system(size: 8, weight: .bold))
+                .tracking(0.8)
+                .foregroundStyle(BMSpec.gold.opacity(0.75))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .overlay(Capsule().strokeBorder(BMSpec.gold.opacity(0.4), lineWidth: 1))
+        }
+    }
+
+    /// Value to a y position, top-origin.
+    private func y(_ value: Double, in height: CGFloat) -> CGFloat {
+        let t = (value - Self.floor) / (Self.ceiling - Self.floor)
+        return height * CGFloat(1 - min(max(t, 0), 1))
     }
 }
 

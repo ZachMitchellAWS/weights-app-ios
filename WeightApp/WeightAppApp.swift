@@ -38,6 +38,9 @@ struct WeightAppApp: App {
     /// in the intervening seconds.
     @ObservedObject private var tierUnlockUpsell = TierUnlockUpsellPresenter.shared
     @ObservedObject private var paywallLink = PaywallLinkPresenter.shared
+    /// Watched here only to clear the post-onboarding paywall on a notification tap — see the
+    /// `onChange` on it below. `ContentView` still owns the actual landing.
+    @ObservedObject private var notificationRouter = NotificationRouter.shared
     @State private var transactionListenerTask: Task<Void, Error>?
 
     let modelContainer: ModelContainer
@@ -129,16 +132,52 @@ struct WeightAppApp: App {
     /// arrives while the scene is still coming back to the foreground, and a full-screen cover
     /// raised in that window can be silently dropped. The short delay after `.active` is margin for
     /// the same reason. The `.active` handler below calls this again, so nothing is lost by waiting.
+    ///
+    /// THE POST-ONBOARDING PAYWALL COUNTS AS "PAST ONBOARDING". A reader who left it for Mail and
+    /// tapped the welcome email's CTA used to land straight back on it: it sits inside the
+    /// post-auth flow, which read as mid-onboarding, so the link was dropped. Now the link is
+    /// honoured there too, and that screen is swapped for the tab view underneath the link's own
+    /// paywall, which always carries an X. Dismissing it leaves them in the app. Kept while the
+    /// post-onboarding paywall has its own fading X, in case that X is removed again.
     private func resolvePaywallLinkIfReady() {
         guard !showSplash, scenePhase == .active else { return }
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(400))
-            paywallLink.resolve(
+            let onPostOnboardingPaywall = isOnPostOnboardingPaywall
+            let presented = paywallLink.resolve(
                 signedIn: authViewModel.isAuthenticated,
-                pastOnboarding: !authViewModel.showPostAuthFlow,
+                pastOnboarding: !authViewModel.showPostAuthFlow || onPostOnboardingPaywall,
                 premium: isPremiumNow()
             )
+            // Under the cover, so no animation: the reader sees only the new paywall arrive.
+            if presented && onPostOnboardingPaywall {
+                authViewModel.completePostAuthFlow()
+            }
         }
+    }
+
+    /// The new user's post-onboarding paywall is on screen: signed in, onboarding finished, the
+    /// post-auth flow not yet ended. The welcome email's paywall link replaces it with the link's
+    /// own paywall (`resolvePaywallLinkIfReady`); a notification tap or the `open=lift` link clears
+    /// it (the `onChange` on `notificationRouter.pendingDestination`).
+    private var isOnPostOnboardingPaywall: Bool {
+        authViewModel.isAuthenticated
+            && authViewModel.showPostAuthFlow
+            && authViewModel.isNewUser
+            && !showOnboarding
+    }
+
+    /// `https://liftthebull.io/app?open=lift`: "take me into the app", from the free welcome email
+    /// (`welcome-free`, 1.2.3+). Routed exactly like a notification tap — the Lift tab destination
+    /// — so it clears the post-onboarding paywall through the same `onChange` and `ContentView`
+    /// lands on the Lift tab. Bare `/app` and `?open=paywall` are untouched. Delivered through both
+    /// `onOpenURL` and the browsing activity at times; setting the same destination twice is
+    /// harmless.
+    private static func routeLiftLink(_ url: URL) {
+        guard url.path == "/app" || url.path.hasPrefix("/app/") else { return }
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        guard items.first(where: { $0.name == "open" })?.value == "lift" else { return }
+        NotificationRouter.shared.pendingDestination = .liftTab
     }
 
     /// The same premium test every gated surface uses, overrides included — read from the store
@@ -494,6 +533,9 @@ struct WeightAppApp: App {
                         // Retry the onboarding-complete push if it failed offline at completion time
                         await SyncService.shared.syncOnboardingCompleteIfNeeded()
 
+                        // Same, for the first-Lift-tab arrival captured while offline
+                        await SyncService.shared.syncFirstLiftTabSeenIfNeeded()
+
                         // Push newly-added built-in set plans to the backend. Same shape as
                         // its neighbours: runs every launch, no-ops unless the catalog
                         // version moved. It lives HERE rather than in `performInitialSync`
@@ -639,17 +681,34 @@ struct WeightAppApp: App {
                 // `/app` just opens the app, as it always has.
                 guard let url = activity.webpageURL else { return }
                 paywallLink.handle(url)
+                Self.routeLiftLink(url)
                 resolvePaywallLinkIfReady()
             }
             // SwiftUI can hand the same universal link here instead of (or as well as) the
             // activity above; the presenter de-duplicates.
             .onOpenURL { url in
                 paywallLink.handle(url)
+                Self.routeLiftLink(url)
                 resolvePaywallLinkIfReady()
             }
             // A cold launch delivers the link while the splash is still up; this is the moment the
             // app can actually show something.
             .onChange(of: showSplash) { _, _ in resolvePaywallLinkIfReady() }
+            // A NOTIFICATION TAP ENDS THE POST-ONBOARDING PAYWALL, and so does the free welcome
+            // email's `/app?open=lift` link (`routeLiftLink`). A reader who left it and came back
+            // through either used to land on it again. The tap means "take me into the app", so the paywall is simply dismissed,
+            // no other paywall in its place. The destination is
+            // left set: `ContentView` appears as a result and its `onAppear` consumes it.
+            // (A cold launch never shows this screen, since onboarding is already marked complete.)
+            //
+            // ANY destination dismisses it. If a future push routes to the paywall, that case must
+            // open a paywall after this, from the tab view.
+            .onChange(of: notificationRouter.pendingDestination) { _, destination in
+                guard destination != nil, isOnPostOnboardingPaywall else { return }
+                withAnimation(.easeInOut(duration: 0.4)) {
+                    authViewModel.completePostAuthFlow()
+                }
+            }
         }
         .modelContainer(modelContainer)
     }
@@ -714,6 +773,13 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
             // cancellation — otherwise a later logout would report it as cancelled.
             PushNotificationService.shared.clearReminderRecord()
             NotificationRouter.shared.pendingDestination = .liftTab
+        } else if response.notification.request.trigger is UNPushNotificationTrigger {
+            // A BACKEND PUSH (the tier nudge today). Routed like the reminder, so a tap also
+            // clears the post-onboarding paywall — but through the payload, so a later push can
+            // ask for somewhere else. See `NotificationRouter.destination(forRemotePayload:)`.
+            NotificationRouter.shared.pendingDestination = NotificationRouter.destination(
+                forRemotePayload: response.notification.request.content.userInfo
+            )
         }
         completionHandler()
     }
