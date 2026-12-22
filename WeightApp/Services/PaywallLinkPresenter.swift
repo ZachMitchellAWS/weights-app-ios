@@ -20,6 +20,11 @@
 //  DROPPED rather than held: a paywall that appears twenty minutes later, after sign-in, from a tap
 //  the user has forgotten, would read as the app ambushing them.
 //
+//  EXCEPT THE POST-ONBOARDING PAYWALL, which counts as past onboarding. The link's own paywall
+//  opens (it always has an X) and that screen is cleared from underneath, so the reader lands in
+//  the app either way. Kept even while the post-onboarding paywall has its fading X, so the
+//  behaviour holds if that X is ever removed again. See `WeightAppApp.resolvePaywallLinkIfReady`.
+//
 //  NO TOKEN IN THE LINK. Nothing here is privileged — the worst a hand-made URL can do is show a
 //  free user a paywall they could open from the More tab anyway.
 //
@@ -63,11 +68,16 @@ final class PaywallLinkPresenter: ObservableObject {
         pending = true
     }
 
-    /// Decides a pending request, once. The request is consumed whatever the answer.
-    func resolve(signedIn: Bool, pastOnboarding: Bool, premium: Bool) {
-        guard pending else { return }
+    /// Decides a pending request, once. The request is consumed whatever the answer. Returns
+    /// whether the paywall was raised, so the caller can clear the post-onboarding paywall from
+    /// underneath it (see `WeightAppApp.resolvePaywallLinkIfReady`).
+    @discardableResult
+    func resolve(signedIn: Bool, pastOnboarding: Bool, premium: Bool) -> Bool {
+        guard pending else { return false }
         pending = false
-        if signedIn && pastOnboarding && !premium { isPresented = true }
+        guard signedIn && pastOnboarding && !premium else { return false }
+        isPresented = true
+        return true
     }
 
     func dismiss() {

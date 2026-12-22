@@ -99,6 +99,9 @@ struct UserPropertiesRequest: Codable {
     var language: String?
     var hasCompletedOnboarding: Bool?
     var latestAppVersion: String?
+    /// When a new user first reached the Lift tab, i.e. got past the post-onboarding paywall.
+    /// Push-only and write-once on the backend — see `SyncService.recordFirstLiftTabSeenIfArmed`.
+    var firstLiftTabSeenAt: String?
 
     private enum CodingKeys: String, CodingKey {
         case bodyweight, availableChangePlates, minReps, maxReps
@@ -111,6 +114,7 @@ struct UserPropertiesRequest: Codable {
         case hasMetStrengthTierConditions
         case locale, language, hasCompletedOnboarding
         case latestAppVersion
+        case firstLiftTabSeenAt
     }
 
     func encode(to encoder: Encoder) throws {
@@ -177,6 +181,9 @@ struct UserPropertiesRequest: Codable {
         }
         if let latestAppVersion = latestAppVersion {
             try container.encode(latestAppVersion, forKey: .latestAppVersion)
+        }
+        if let firstLiftTabSeenAt = firstLiftTabSeenAt {
+            try container.encode(firstLiftTabSeenAt, forKey: .firstLiftTabSeenAt)
         }
     }
 }
