@@ -685,7 +685,7 @@ struct LiftRingIcon: View {
         ZStack {
             Circle().fill(Color.appAccent.opacity(0.18))
             Circle().strokeBorder(Color.appAccent, lineWidth: 1.5)
-            Image(icon)
+            Image(exerciseIcon: icon)
                 .resizable()
                 .scaledToFit()
                 .frame(width: glyph, height: glyph)

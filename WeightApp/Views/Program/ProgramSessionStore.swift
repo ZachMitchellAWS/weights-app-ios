@@ -112,6 +112,8 @@ final class ProgramSessionStore {
     /// The user's note was withheld from the generator. Persisted with everything else, so
     /// the notice survives a cold launch alongside the session it belongs to.
     private(set) var noteOmitted: Bool = false
+    /// Which lifts the session was built from. Revise regenerates in the same mode.
+    private(set) var mode: SessionMode = .tier
     /// The user changed the generated session by hand — removed a lift, added one, or
     /// swapped a plan. Surfaced so the card does not silently present an edited session as
     /// though the generator produced it.
@@ -194,6 +196,9 @@ final class ProgramSessionStore {
         var items: [Item]
         var summary: String = ""
         var noteOmitted: Bool = false
+        // Defaulted so a snapshot written before modes existed decodes as Tier Lifts, which is
+        // the only mode those sessions could have been.
+        var mode: SessionMode = .tier
         var wasEdited: Bool = false
         var celebratedLiftIds: [UUID] = []
         var activePhase: ActivePhase
@@ -216,6 +221,7 @@ final class ProgramSessionStore {
             items: items,
             summary: summary,
             noteOmitted: noteOmitted,
+            mode: mode,
             wasEdited: wasEdited,
             celebratedLiftIds: Array(celebratedLiftIds),
             activePhase: activePhase,
@@ -252,6 +258,7 @@ final class ProgramSessionStore {
         items = snapshot.items
         summary = snapshot.summary
         noteOmitted = snapshot.noteOmitted
+        mode = snapshot.mode
         wasEdited = snapshot.wasEdited
         celebratedLiftIds = Set(snapshot.celebratedLiftIds)
         activePhase = snapshot.activePhase
@@ -309,6 +316,7 @@ final class ProgramSessionStore {
         items = plan.items.compactMap { Self.resolve($0) }
         summary = plan.summary
         noteOmitted = plan.noteOmitted
+        mode = plan.mode
         // Regenerating replaces the plan wholesale, so it is the generator's again.
         wasEdited = false
         startedAt = Date()
@@ -376,6 +384,10 @@ final class ProgramSessionStore {
     /// Id first, name second. A generated plan carries the real ids the backend echoed
     /// back, which are unambiguous; the mock plans carry none and match on name, which is
     /// all they ever had.
+    ///
+    /// An All Lifts item is usually not one of the five. It was already resolved against the
+    /// user's own `Exercise`s by `LiveSessionDraftService`, so its id, name and icon are
+    /// trusted as they are.
     private static func resolveExercise(_ planItem: MockPlanItem) -> (id: UUID, name: String, icon: String)? {
         let all = TrendsCalculator.fundamentalExercises
         if let id = planItem.exerciseId, let match = all.first(where: { $0.id == id }) {
@@ -383,6 +395,9 @@ final class ProgramSessionStore {
         }
         if let match = all.first(where: { $0.name == planItem.exerciseName }) {
             return (match.id, match.name, match.icon)
+        }
+        if let id = planItem.exerciseId {
+            return (id, planItem.exerciseName, planItem.icon)
         }
         return nil
     }
@@ -640,7 +655,8 @@ final class ProgramSessionStore {
                     rationale: item.rationale
                 )
             },
-            noteOmitted: noteOmitted
+            noteOmitted: noteOmitted,
+            mode: mode
         )
     }
 
@@ -698,7 +714,8 @@ final class ProgramSessionStore {
         return true
     }
 
-    /// Add a fundamental the generator left out.
+    /// Add a lift the generator left out — a missing fundamental, or (Tier Lifts) any lift
+    /// from the user's Your Lifts, or (All Lifts) any lift in their collection.
     ///
     /// `creditedSets` is what the user has already logged for it today, so a lift added
     /// after the fact does not appear untouched when it is not.

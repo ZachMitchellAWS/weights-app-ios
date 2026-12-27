@@ -42,6 +42,17 @@ struct ProgramMockView: View {
 
     @Query(filter: #Predicate<LiftSet> { !$0.deleted }) private var allLiftSets: [LiftSet]
     @Query private var entitlementRecords: [EntitlementGrant]
+    /// The user's whole collection. All Lifts resolves the generator's answer against it, and
+    /// its add-a-lift menu offers from it.
+    @Query(filter: #Predicate<Exercise> { !$0.deleted }) private var allExercises: [Exercise]
+    @Query(filter: #Predicate<ExerciseGroup> { !$0.deleted }) private var exerciseGroups: [ExerciseGroup]
+
+    /// Strength Tier (the default) or all of Your Lifts, chosen by the "Your Lifts" cell in
+    /// Lifts to Consider. Not remembered: like the rest of the context it resets to Strength
+    /// Tier whenever the card returns to idle or the context editor is closed. (It used to be
+    /// a Tier Lifts / All Lifts switch above Build Session, persisted under `session_mode`;
+    /// that key is now unread.)
+    @State private var selectedMode: SessionMode = .tier
 
     /// The full set-plan detail, from the corner control on the underway and receipt cards.
     @State private var showSetPlanDetail = false
@@ -58,32 +69,25 @@ struct ProgramMockView: View {
     /// surface asks first spends it, and the other stands down permanently.
     @AppStorage("hasRequestedAppStoreReview") private var hasRequestedAppStoreReview = false
 
-    /// Which of the five fundamentals have a baseline, in `fundamentalExercises` order.
-    ///
-    /// Presence of an `Estimated1RM` record, which is exactly what the Strength tab's
-    /// `exerciseTiers.map { $0.e1rm != nil }` reduces to — matched deliberately, so this
-    /// tab can never disagree with the tier card about whether the user is unlocked.
-    private var tierLoggedFlags: [Bool] {
-        let logged = Set(allEstimated1RM.compactMap { $0.exercise?.id })
-        return TrendsCalculator.fundamentalExercises.map { logged.contains($0.id) }
-    }
+    // NO TIER PREREQUISITE (since 1.2.4). Tier Lifts used to require all five lifts to have
+    // an e1RM before it could build anything, and showed `SessionTierPrerequisite` until then.
+    // The backend now sends a lift with no e1RM as `untested` and the prompt gives it no
+    // progress set, so a session for someone who has not unlocked their tier is a sensible
+    // one. That gate also made `reconcileOnAppear` skip every non-unlocked user, which left a
+    // live All Lifts session showing as idle after a relaunch.
+    //
+    // To restore the gate: bring back `tierLoggedFlags` / `hasStartingTier` /
+    // `canTrustTierState` (git history of this file, 1.2.3), the two gate branches at the top
+    // of `body` (loading card, then `SessionTierPrerequisite(loggedFlags:)`), the
+    // `.onChange(of: canTrustTierState)` recovery, and `hasStartingTier` in
+    // `reconcileOnAppear`'s guard.
 
-    /// The generator picks among the five and reasons about how hard to push each, so a
-    /// baseline for every one of them is a hard prerequisite — without it there is
-    /// nothing to choose between, and the request is not worth making.
-    private var hasStartingTier: Bool { tierLoggedFlags.allSatisfy { $0 } }
+    /// The mode Build Session will use.
+    private var sessionMode: SessionMode { selectedMode }
 
-    /// Whether `hasStartingTier` can be TRUSTED.
-    ///
-    /// Unlike the Strength tab widgets this has no `.task` — it reads the SwiftData query
-    /// directly — but it races the same way: before sync lands, `allEstimated1RM` is empty,
-    /// every flag is false, and a returning Advanced lifter gets told they have logged 0 of
-    /// 5 lifts while `StrengthUnlockFooter` fires `strengthSampleShown` at them.
-    ///
-    /// Same rule as the widgets: sync complete is authoritative; failing that, any local
-    /// e1RM means there is real data to judge from.
-    private var canTrustTierState: Bool {
-        syncService.initialSyncComplete || !allEstimated1RM.isEmpty
+    /// The user's lifts, as the draft service resolves an All Lifts answer against them.
+    private var localLifts: [SessionLocalLift] {
+        allExercises.map { SessionLocalLift(id: $0.id, name: $0.name, icon: $0.icon) }
     }
 
     /// Sessions is a premium feature. Free users get the placeholder instead of the
@@ -124,8 +128,6 @@ struct ProgramMockView: View {
 
     @State private var generateTask: Task<Void, Never>?
     @State private var showUpsell = false
-
-    @ObservedObject private var syncService = SyncService.shared
 
     private var sessionStore: ProgramSessionStore { ProgramSessionStore.shared }
 
@@ -173,15 +175,6 @@ struct ProgramMockView: View {
                         AmplitudeService.shared.track(.lockedWidgetTapped(feature: "session_tab"))
                         showUpsell = true
                     }
-                } else if !canTrustTierState {
-                    // Unknown, not locked. Showing the prerequisite here would state a
-                    // falsehood to an unlocked user AND emit a sample-shown event for them.
-                    sessionLoadingCard
-                } else if !hasStartingTier {
-                    // Checked after the premium gate on purpose: a free user without a
-                    // baseline has two things standing between them and this feature, and
-                    // the subscription is the one they cannot resolve by just training.
-                    SessionTierPrerequisite(loggedFlags: tierLoggedFlags)
                 } else {
                     // The footer is attached here rather than inside the cards so that the
                     // rule for WHICH phases carry it lives in one place, next to the switch
@@ -212,14 +205,6 @@ struct ProgramMockView: View {
         .scrollIndicators(.hidden)
         .background(Color.black)
         .onAppear { reconcileOnAppear() }
-        // Recovery edge. `reconcileOnAppear` guards on `hasStartingTier`, so during the
-        // untrusted window it early-returns and does nothing — without this, a session that
-        // was live in the store would render as `.idle` for the rest of the appearance.
-        // Same "check on appear, re-check on the false→true transition" shape as
-        // `CheckInView.onChange(of: syncService.initialSyncComplete)`.
-        .onChange(of: canTrustTierState) { _, trusted in
-            if trusted { reconcileOnAppear() }
-        }
         .fullScreenCover(isPresented: $showUpsell) {
             PremiumPaywall(source: .sessionTab) { _ in showUpsell = false }
         }
@@ -256,30 +241,13 @@ struct ProgramMockView: View {
         }
     }
 
-    /// Shown while it is not yet knowable whether the user has unlocked their tier.
-    /// Deliberately says nothing about lifts logged or sessions — any such claim would be
-    /// a guess, and guessing is the bug.
-    private var sessionLoadingCard: some View {
-        VStack(spacing: 12) {
-            ProgressView()
-                .tint(.white.opacity(0.5))
-            Text("Getting your training…")
-                .font(.footnote)
-                .foregroundStyle(.white.opacity(0.45))
-        }
-        .frame(maxWidth: .infinity)
-        .frame(minHeight: collapsedCardHeight ?? 160)
-        .background(surface)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .sessionCardBorder()
-    }
-
     // MARK: - Appearance reconciliation
 
     /// Regeneration is upstream of eyeballs: by the time a draft is read it has already
     /// been checked against current inputs.
     private func reconcileOnAppear() {
-        guard isPremium, hasStartingTier else { return }
+        // Premium only. No tier condition any more — see the note above `sessionMode`.
+        guard isPremium else { return }
 
         // Order matters, and nothing here ever calls generation.
         sessionStore.finalizeIfIdle4h()
@@ -352,13 +320,15 @@ struct ProgramMockView: View {
             if showContext { contextEditor }
 
             VStack(spacing: 8) {
-                primaryButton("Start Session", icon: "sparkles", glint: true) {
+                // "Build", not "Start": this makes the plan. "Start Lifting" on the next
+                // card is what actually begins the workout.
+                primaryButton("Build Session", icon: "sparkles", glint: true) {
                     generate(trigger: "start")
                 }
 
                 if !showContext {
                     // A chevron and a rule, so it reads as a thing that OPENS rather than
-                    // a second, quieter action competing with Start Session. Full-width
+                    // a second, quieter action competing with Build Session. Full-width
                     // and separated, which is what makes it look like the lid of a
                     // section instead of another button in the stack.
                     Button {
@@ -376,7 +346,7 @@ struct ProgramMockView: View {
                             .foregroundStyle(Color.appAccent)
                         }
                         // The rule needs clear air above it, or it reads as an
-                        // underline on the Start Session button rather than the top edge
+                        // underline on the Build Session button rather than the top edge
                         // of a separate, collapsed section.
                         .padding(.top, 10)
                         .padding(.bottom, 2)
@@ -661,7 +631,7 @@ struct ProgramMockView: View {
             SessionDetailStyle.card(
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .top, spacing: 8) {
-                        SessionDetailTitle()
+                        SessionDetailTitle(mode: sessionStore.mode)
                         Spacer(minLength: 8)
                         planningEditControls
                     }
@@ -768,7 +738,7 @@ struct ProgramMockView: View {
         if let plan {
             SessionDetailStyle.card(
                 VStack(alignment: .leading, spacing: 0) {
-                    SessionDetailTitle()
+                    SessionDetailTitle(mode: sessionStore.mode)
 
                     SessionDetailProgressBar(progress: underwayProgress.fraction)
                         .padding(.top, 12)
@@ -1177,7 +1147,7 @@ struct ProgramMockView: View {
             VStack(spacing: 12) {
                 ForEach(sessionStore.receipt) { item in
                     HStack(spacing: 10) {
-                        Image(item.icon)
+                        Image(exerciseIcon: item.icon)
                             .resizable().scaledToFit()
                             .frame(width: 22, height: 22)
                             .foregroundStyle(Color.appAccent)
@@ -1220,7 +1190,7 @@ struct ProgramMockView: View {
                 // This one now does the clearing that Delete did. That matters beyond
                 // tidiness: hiding the receipt behind a view flag left it in the store, so
                 // it reappeared after a relaunch. Clearing the outcome retires it properly.
-                secondaryButton("Start Another Session") {
+                secondaryButton("Build Another Session") {
                     sessionStore.clearOutcome()
                     withAnimation(.easeInOut(duration: 0.25)) { resetToIdle() }
                 }
@@ -1297,31 +1267,123 @@ struct ProgramMockView: View {
         }.count
     }
 
-    /// Offers the fundamentals the generator left out. Hidden once all five are in.
+    /// Offers the lifts the generator left out.
+    ///
+    /// Tier Lifts: the missing fundamentals first, then the rest of the user's Your Lifts in
+    /// the order their Lift-tab tray shows them — so a tier session is a template the user
+    /// can build their own day on top of. Hidden once there is nothing left to add. All Lifts: the
+    /// user's recently trained lifts first (the same pool the backend chose from), then the
+    /// rest of the collection by name in a submenu, so a long collection does not bury them.
     @ViewBuilder
     private var addLiftRow: some View {
-        let available = sessionStore.availableLifts
-        if sessionStore.activePhase == .planning, !available.isEmpty {
-            Menu {
-                ForEach(available, id: \.id) { lift in
-                    Button(lift.name) { addLift(lift) }
+        if sessionStore.mode == .all {
+            let present = Set(sessionStore.items.map(\.exerciseId))
+            let recent = recentLifts.filter { !present.contains($0.id) }
+            let recentIds = Set(recent.map(\.id))
+            let rest = localLifts
+                .filter { !present.contains($0.id) && !recentIds.contains($0.id) }
+                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            if sessionStore.activePhase == .planning, !(recent.isEmpty && rest.isEmpty) {
+                Menu {
+                    if !recent.isEmpty {
+                        Section("Recent") {
+                            ForEach(recent, id: \.id) { lift in
+                                Button(lift.name) { addLift(lift) }
+                            }
+                        }
+                    }
+                    if !rest.isEmpty {
+                        Menu("All lifts") {
+                            ForEach(rest, id: \.id) { lift in
+                                Button(lift.name) { addLift(lift) }
+                            }
+                        }
+                    }
+                } label: {
+                    addLiftLabel
                 }
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "plus.circle")
-                        .font(.system(size: 12, weight: .semibold))
-                    Text("Add a lift")
-                        .font(.subheadline.weight(.medium))
+            }
+        } else {
+            let available = sessionStore.availableLifts
+            let yours = yourLiftsToAdd
+            if sessionStore.activePhase == .planning, !(available.isEmpty && yours.isEmpty) {
+                Menu {
+                    if !available.isEmpty {
+                        Section("Strength Tier") {
+                            ForEach(available, id: \.id) { lift in
+                                Button(lift.name) { addLift(lift) }
+                            }
+                        }
+                    }
+                    if !yours.isEmpty {
+                        Section("Your Lifts") {
+                            ForEach(yours, id: \.id) { lift in
+                                Button(lift.name) { addLift(lift) }
+                            }
+                        }
+                    }
+                } label: {
+                    addLiftLabel
                 }
-                .foregroundStyle(Color.appAccent)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 4)
-                .contentShape(Rectangle())
             }
         }
     }
 
+    /// The user's Your Lifts group, minus the fundamentals (offered in their own section) and
+    /// anything already in the session, in the tray's order (`YourLiftsOrder`).
+    private var yourLiftsToAdd: [SessionLocalLift] {
+        guard let group = exerciseGroups.first(where: { $0.groupId == ExerciseGroup.yourLiftsId }) else { return [] }
+        let memberIds = Set(group.exerciseIds)
+        let members = allExercises.filter { memberIds.contains($0.id) }
+        let fundamentalIds = TrendsCalculator.fundamentalExercises.map(\.id)
+        let excluded = Set(sessionStore.items.map(\.exerciseId)).union(fundamentalIds)
+        let byId = Dictionary(members.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return YourLiftsOrder.shared
+            .resolvedIds(groupId: group.groupId, members: members, fundamentalIds: fundamentalIds)
+            .filter { !excluded.contains($0) }
+            .compactMap { byId[$0] }
+            .map { SessionLocalLift(id: $0.id, name: $0.name, icon: $0.icon) }
+    }
+
+    /// Lifts with sets in the last 90 days, most recent first, up to 25 — the pool the
+    /// backend offers the generator in All Lifts mode.
+    private var recentLifts: [SessionLocalLift] {
+        let cutoff = Calendar.current.date(byAdding: .day, value: -90, to: Date()) ?? .distantPast
+        var latest: [UUID: Date] = [:]
+        for set in allLiftSets where set.createdAt >= cutoff {
+            guard let id = set.exercise?.id else { continue }
+            if set.createdAt > latest[id] ?? .distantPast { latest[id] = set.createdAt }
+        }
+        let byId = Dictionary(localLifts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return latest
+            .sorted { $0.value > $1.value }
+            .compactMap { byId[$0.key] }
+            .prefix(25)
+            .map { $0 }
+    }
+
+    private var addLiftLabel: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "plus.circle")
+                .font(.system(size: 12, weight: .semibold))
+            Text("Add a lift")
+                .font(.subheadline.weight(.medium))
+        }
+        .foregroundStyle(Color.appAccent)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+    }
+
+    private func trackModeChange(_ mode: SessionMode) {
+        AmplitudeService.shared.track(.sessionModeChanged(mode: mode.rawValue))
+    }
+
     private func addLift(_ lift: TrendsCalculator.FundamentalExercise) {
+        addLift(SessionLocalLift(id: lift.id, name: lift.name, icon: lift.icon))
+    }
+
+    private func addLift(_ lift: SessionLocalLift) {
         // Default to whatever the user has active, falling back to Standard — the same
         // plan a fresh install starts on.
         let fallback = setPlans.first(where: { $0.id == SetPlan.standardId }) ?? setPlans.first
@@ -1358,11 +1420,13 @@ struct ProgramMockView: View {
     /// in the session, which is false — the generator still picks one to three from these
     /// under its own rules. What the control actually sets is eligibility.
     ///
-    /// NOT WIRED TO THE BACKEND YET. `DraftContext.excludedLifts` is real state and this
-    /// really toggles it, but nothing sends it: the request carries `chips` and `note` only.
-    /// Making it work needs a field on `SessionGenerateRequest`, validation in the sessions
-    /// handler, a line in the payload's `user_context`, and a rule in the prompt — none of
-    /// which is worth building until the layout is settled.
+    /// Sent as `excluded_lifts` and enforced by the backend, which removes those lifts from
+    /// the payload before the model sees it. Strength Tier only: with the "Your Lifts" cell on,
+    /// the five are shown as included but locked, and the request leaves the field empty.
+    ///
+    /// The "Your Lifts" cell below the five is the mode choice (`selectedMode`), replacing the
+    /// old Tier Lifts / All Lifts switch above Build Session. Off by default. It is shown on
+    /// the idle card only; a live session's Revise sheet cannot change mode.
     ///
     /// The chip group below lost "Upper only" and "Lower only" to pay for this row. They
     /// were presets of the same constraint, and two controls setting one thing is worse
@@ -1374,7 +1438,10 @@ struct ProgramMockView: View {
     }
 
     private var liftSelector: some View {
-        let excluded = context.excludedLifts
+        let yourLiftsOn = selectedMode == .all
+        // With Your Lifts on, every tier lift is in (Your Lifts is the wider set), whatever
+        // was excluded before; the exclusions come back if it is turned off again.
+        let excluded = yourLiftsOn ? [] : context.excludedLifts
         let includedCount = TrendsCalculator.fundamentalExercises.count - excluded.count
 
         return VStack(alignment: .leading, spacing: 9) {
@@ -1386,7 +1453,11 @@ struct ProgramMockView: View {
 
                 // Silent at five of five. Announcing the default would make an untouched
                 // control look like a decision the user had already made.
-                if !excluded.isEmpty {
+                if yourLiftsOn {
+                    Text("All of Your Lifts")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color.appAccent.opacity(0.8))
+                } else if !excluded.isEmpty {
                     Text("\(includedCount) of \(TrendsCalculator.fundamentalExercises.count)")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Color.appAccent.opacity(0.8))
@@ -1442,9 +1513,60 @@ struct ProgramMockView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    // Locked while Your Lifts is on: the five are all included then.
+                    .disabled(yourLiftsOn)
+                    .opacity(yourLiftsOn ? 0.5 : 1)
                 }
             }
+
+            if !sessionStore.isActive {
+                yourLiftsCell(isOn: yourLiftsOn)
+            }
         }
+    }
+
+    /// The sixth option in Lifts to Consider: all of the user's Your Lifts instead of just
+    /// the five tier lifts (`SessionMode.all`). Full width under the row, in the same cell
+    /// style, because a sixth cell in the row would squeeze the tier names below legibility.
+    private func yourLiftsCell(isOn: Bool) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            let next: SessionMode = isOn ? .tier : .all
+            withAnimation(.easeOut(duration: 0.18)) { selectedMode = next }
+            trackModeChange(next)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "square.stack.3d.up.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(isOn ? Color.appAccent : .white.opacity(0.3))
+
+                Text("Your Lifts")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(isOn ? Color.appAccent.opacity(0.9) : .white.opacity(0.45))
+
+                Spacer(minLength: 6)
+
+                Text(isOn ? "All included" : "Strength Tier only")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(isOn ? Color.appAccent.opacity(0.7) : .white.opacity(0.3))
+            }
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(isOn ? Color.appAccent.opacity(0.10) : Color(white: 0.12))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10).strokeBorder(
+                    isOn ? Color.appAccent.opacity(0.45) : Color.white.opacity(0.08),
+                    lineWidth: 1
+                )
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Consider all of Your Lifts")
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
     private func chipGroup(title: String, chips: [String]) -> some View {
@@ -1586,7 +1708,7 @@ struct ProgramMockView: View {
     private var contextEditor: some View {
         // Was 16. Pulled in to 13 when the lift selector was added: the panel now has a
         // section title, a lift row, two chip groups and a text field, and the idle card
-        // has a hard constraint that Start Session stays above the fold. 13 still reads as
+        // has a hard constraint that Build Session stays above the fold. 13 still reads as
         // separated groups; below about 11 they start merging into one block again.
         VStack(alignment: .leading, spacing: 13) {
             // The editor used to open flush against the card header, so "Ready to train?"
@@ -1611,6 +1733,7 @@ struct ProgramMockView: View {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         showContext = false
                         context = DraftContext()
+                        selectedMode = .tier
                     }
                 } label: {
                     Image(systemName: "xmark")
@@ -1623,7 +1746,12 @@ struct ProgramMockView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            liftSelector
+            // The Revise sheet edits a live session, so it follows that session's mode: a Your
+            // Lifts session has nothing to select, and a Strength Tier one cannot switch (a
+            // re-roll keeps the live mode), so the Your Lifts cell is idle-card only.
+            if !sessionStore.isActive || sessionStore.mode == .tier {
+                liftSelector
+            }
 
             chipGroup(title: "How you're feeling", chips: ProgramMockData.contextChips)
 
@@ -1804,6 +1932,10 @@ struct ProgramMockView: View {
     private func runGeneration(trigger: String) {
         generateTask?.cancel()
         let wasActive = sessionStore.isActive
+        // A re-roll keeps the live session's mode; Revise reshapes a session, it does not
+        // change what it is built from. Anything else uses the Your Lifts cell (`selectedMode`).
+        let mode = wasActive ? sessionStore.mode : sessionMode
+        let lifts = localLifts
 
         // Assigned here rather than on appear, where `resetToIdle()` would immediately wipe
         // it again. Setting it at the moment of generation also guarantees the recap under
@@ -1812,20 +1944,28 @@ struct ProgramMockView: View {
         // would preserve forever.
         if ShowcaseSessionOverride.isEnabled { context = SessionShowcase.context }
 
-        AmplitudeService.shared.track(.sessionGenerationRequested(trigger: trigger))
+        AmplitudeService.shared.track(.sessionGenerationRequested(trigger: trigger, mode: mode.rawValue))
         // Wall clock, spanning the network too. The Lambda's own duration is already in
         // CloudWatch; what is not measured anywhere else is what the user actually waits.
         let startedAt = Date()
 
         generateTask = Task {
             do {
-                let fresh = try await draftService.generateDraft(context: context, catalog: catalog)
+                var generated = try await draftService.generateDraft(
+                    context: context, catalog: catalog, mode: mode, lifts: lifts
+                )
+                // The mock and showcase services do not know about modes; the plan still
+                // belongs to the mode it was requested in. Copied into a `let` because the
+                // MainActor closure below may not capture a `var`.
+                generated.mode = mode
+                let fresh = generated
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     AmplitudeService.shared.track(.sessionGenerationSucceeded(
                         trigger: trigger,
                         durationSeconds: Date().timeIntervalSince(startedAt),
-                        liftCount: fresh.items.count
+                        liftCount: fresh.items.count,
+                        mode: mode.rawValue
                     ))
                     // The showcase is authored to look a specific way, and crediting
                     // would rewrite its `detail` lines from whatever the demo account
@@ -1861,7 +2001,8 @@ struct ProgramMockView: View {
                         AmplitudeService.shared.track(.sessionGenerationSucceeded(
                             trigger: trigger,
                             durationSeconds: Date().timeIntervalSince(startedAt),
-                            liftCount: 0
+                            liftCount: 0,
+                            mode: mode.rawValue
                         ))
                         nothingTodayMessage = summary.isEmpty ? nil : summary
                         withAnimation(.easeInOut(duration: 0.25)) { phase = .nothingToday }
@@ -1871,7 +2012,8 @@ struct ProgramMockView: View {
                     AmplitudeService.shared.track(.sessionGenerationFailed(
                         trigger: trigger,
                         durationSeconds: Date().timeIntervalSince(startedAt),
-                        reason: draftError?.analyticsReason ?? "unknown"
+                        reason: draftError?.analyticsReason ?? "unknown",
+                        mode: mode.rawValue
                     ))
 
                     // A 402 means the local entitlement disagrees with the backend — this
@@ -1967,6 +2109,7 @@ struct ProgramMockView: View {
         plan = nil
         builtAt = nil
         context = DraftContext()
+        selectedMode = .tier
         showContext = false
         expandedRationale = false
         noteExpanded = false
@@ -1990,14 +2133,17 @@ struct ProgramMockView: View {
         let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart)!
 
         let credited = base.items.map { item -> MockPlanItem in
-            guard let fundamental = TrendsCalculator.fundamentalExercises
-                .first(where: { $0.name == item.exerciseName }) else { return item }
+            // A generated item carries its real exercise id, which covers All Lifts as well as
+            // the five. The name lookup is for the hand-written mock plans, which have none.
+            guard let exerciseId = item.exerciseId
+                ?? TrendsCalculator.fundamentalExercises
+                    .first(where: { $0.name == item.exerciseName })?.id else { return item }
 
             // Baselines excluded, matching the two crediting paths in `CheckInView` and the
             // backend's `today_coverage`. Counting them here would pre-fill tiles at
             // generation time for work that was calibration, not training.
             let logged = allLiftSets.filter {
-                $0.exercise?.id == fundamental.id
+                $0.exercise?.id == exerciseId
                     && !$0.isBaselineSet
                     && $0.createdAt >= dayStart
                     && $0.createdAt < dayEnd

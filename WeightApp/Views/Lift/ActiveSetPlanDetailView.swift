@@ -131,7 +131,7 @@ struct ActiveSetPlanDetailView: View {
     private var sessionCard: some View {
         SessionDetailStyle.card(
             VStack(alignment: .leading, spacing: 0) {
-                SessionDetailTitle()
+                SessionDetailTitle(mode: ProgramSessionStore.shared.mode)
 
                 SessionDetailProgressBar(progress: progress)
                     .padding(.top, 12)

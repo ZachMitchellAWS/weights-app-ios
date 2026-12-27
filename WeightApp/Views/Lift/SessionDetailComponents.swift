@@ -46,9 +46,13 @@ enum SessionDetailStyle {
 
 /// "SMART SESSION" over "TODAY'S SESSION", the head of the sheet's session card.
 struct SessionDetailTitle: View {
+    /// All Lifts sessions say so in the kicker; Tier Lifts keeps the original wording, since
+    /// that is what every session was before modes existed.
+    var mode: SessionMode = .tier
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("SMART SESSION")
+            Text(mode == .all ? "SMART SESSION · ALL LIFTS" : "SMART SESSION")
                 .font(.system(size: 12.5, weight: .bold))
                 .tracking(1.6)
                 .foregroundStyle(Color.appAccent)

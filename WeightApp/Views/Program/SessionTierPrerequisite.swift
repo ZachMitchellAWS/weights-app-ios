@@ -5,6 +5,11 @@
 //  What a premium user sees on the Session tab before their starting Strength Tier is
 //  unlocked.
 //
+//  UNUSED SINCE 1.2.4. Tier Lifts no longer requires an unlocked tier: the backend sends a
+//  lift with no e1RM as `untested` and gives it no progress set, so the request is answered
+//  well rather than badly. Kept so the gate can come back — the restore steps are in the note
+//  above `sessionMode` in `ProgramMockView`. The paragraph below describes the old rule.
+//
 //  This is a genuine prerequisite, not a paywall. The generator picks from the five
 //  fundamentals and reasons about how hard to push each one, and both of those need a
 //  baseline e1RM per lift. Without all five it has nothing to choose between, so the

@@ -55,6 +55,8 @@ struct MoreView: View {
     @State private var showAbout = false
     // FEATURE FLAG: SETS-widget style variant (see SetsWidgetStyle / CheckInView).
     @AppStorage("setsWidgetStyle") private var setsWidgetStyleRaw = SetsWidgetStyle.verticalRows.rawValue
+    @AppStorage(TierGuideExperiment.key) private var tierGuideStoredFlag = true  // TIER GUIDE EXPERIMENT
+    @State private var tierGuideResetDone = false  // TIER GUIDE EXPERIMENT
 
     @State private var showDataPopulatedAlert = false
     // Showcase Year seed (`ShowcaseYearSeeder`): confirm → run → result, or a refusal on a used account.
@@ -2114,6 +2116,34 @@ struct MoreView: View {
                                     .foregroundStyle(.primary)
                             }
                             .tint(Color.appAccent)
+
+                            // TIER GUIDE EXPERIMENT — see `TierGuideExperiment` (APIConfig.swift).
+                            HStack {  // TIER GUIDE EXPERIMENT
+                                Text("Tier Guide Videos")  // TIER GUIDE EXPERIMENT
+                                    .foregroundStyle(.primary)  // TIER GUIDE EXPERIMENT
+                                Spacer()  // TIER GUIDE EXPERIMENT
+                                Toggle("", isOn: $tierGuideStoredFlag)  // TIER GUIDE EXPERIMENT
+                                    .labelsHidden()  // TIER GUIDE EXPERIMENT
+                                    .tint(Color.appAccent)  // TIER GUIDE EXPERIMENT
+                            }  // TIER GUIDE EXPERIMENT
+
+                            // TIER GUIDE EXPERIMENT — replays the journey's cards and videos
+                            // from the welcome step. Clears only the intro and watched flags;
+                            // logged sets are untouched, so the card picks up at "N of 5".
+                            Button {  // TIER GUIDE EXPERIMENT
+                                TierGuideWatchStore.reset()  // TIER GUIDE EXPERIMENT
+                                UserDefaults.standard.removeObject(forKey: "hasSeenTierIntro")  // TIER GUIDE EXPERIMENT
+                                tierGuideResetDone = true  // TIER GUIDE EXPERIMENT
+                            } label: {  // TIER GUIDE EXPERIMENT
+                                HStack {  // TIER GUIDE EXPERIMENT
+                                    Text("Reset Tier Guide")  // TIER GUIDE EXPERIMENT
+                                        .foregroundStyle(.primary)  // TIER GUIDE EXPERIMENT
+                                    Spacer()  // TIER GUIDE EXPERIMENT
+                                    Text(tierGuideResetDone ? "Done — relaunch" : "")  // TIER GUIDE EXPERIMENT
+                                        .font(.caption)  // TIER GUIDE EXPERIMENT
+                                        .foregroundStyle(.white.opacity(0.5))  // TIER GUIDE EXPERIMENT
+                                }  // TIER GUIDE EXPERIMENT
+                            }  // TIER GUIDE EXPERIMENT
 
                             Button {
                                 withAnimation {

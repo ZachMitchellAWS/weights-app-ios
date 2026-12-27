@@ -99,6 +99,52 @@ enum MockSessionsOverride {
     }
 }
 
+// TIER GUIDE EXPERIMENT
+/// Tier Guide videos: a short video from the bull on each starting-tier touchpoint (the intro
+/// card, each per-lift receipt, the unlock receipt) plus a Lift-tab widget that replays the
+/// current one until the starting tier is unlocked.
+///
+/// ALWAYS ON IN PRODUCTION since 1.2.4 (owner's call, 2026-12-27), with the placeholder clips.
+/// In staging it follows the More → Developer toggle, on by default (an unset key reads true).
+/// Off means the app behaves exactly as it did before the experiment: `TierJourneyOverlay` and
+/// `BaselineRevealOverlay` are untouched and are what render.
+///
+/// TO TURN IT OFF IN PRODUCTION without removing it: change `enabled(stored:)` back to
+/// `guard APIConfig.environment == "staging" else { return false }`.
+///
+/// TO REVERT ENTIRELY:
+///   1. delete `Views/TierGuide/` and `Resources/TierGuide/`;
+///   2. delete every line marked `// TIER GUIDE EXPERIMENT` (grep for it — CheckInView,
+///      MoreView, SyncService, AppEvent, and this enum) — EXCEPT the two CheckInView lines
+///      marked `(was: ...)`, which are the shipped overlays' own `if` conditions with the
+///      flag added: restore those to what the note says rather than deleting them. CheckInView
+///      also has one block of helper functions between `// MARK: - TIER GUIDE EXPERIMENT` and
+///      `// MARK: - end TIER GUIDE EXPERIMENT`; delete it whole;
+///   3. optionally drop the Remotion `TierGuidePlaceholder` composition in
+///      WeightApp-visualizations.
+enum TierGuideExperiment {
+    /// Read by `@AppStorage` in the views that branch on it, so toggling in More → Developer
+    /// re-renders the Lift tab without a relaunch.
+    static let key = "tier_guide_experiment"
+
+    static var isEnabled: Bool { enabled(stored: storedValue) }
+
+    /// The stored toggle, defaulting to ON when never set.
+    static var storedValue: Bool {
+        UserDefaults.standard.object(forKey: key) == nil ? true : UserDefaults.standard.bool(forKey: key)
+    }
+
+    static func enabled(stored: Bool) -> Bool {
+        // Production ignores the stored toggle; only staging exposes it.
+        guard APIConfig.environment == "staging" else { return true }
+        return stored
+    }
+
+    static func set(_ value: Bool) {
+        UserDefaults.standard.set(value, forKey: key)
+    }
+}
+
 /// Makes Start Session return the hand-authored `SessionShowcase.plan` instead of calling
 /// the API, and presents `SessionShowcase.context` as though the user had typed it.
 ///

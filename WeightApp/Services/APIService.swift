@@ -617,12 +617,14 @@ class APIService {
     /// risk a bare 504 with no error body. A 503 carries `retryable: true` and means "ask
     /// again" — the Session tab's Retry button is the retry.
     func generateSession(
+        mode: SessionMode,
         catalog: [SetPlanCatalogEntry],
         chips: [String],
         note: String,
         excludedLifts: [String]
     ) async throws -> GeneratedSessionResponse {
         let body = GeneratedSessionRequest(
+            mode: mode,
             setPlanCatalog: catalog,
             userContext: SessionUserContext(chips: chips, note: note, excludedLifts: excludedLifts)
         )

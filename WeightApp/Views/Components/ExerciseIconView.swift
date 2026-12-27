@@ -38,3 +38,19 @@ struct ExerciseIconView: View {
         }
     }
 }
+
+extension Image {
+    /// An exercise's glyph from its stored `icon` string, the same rule as `ExerciseIconView`:
+    /// built-ins name an asset, custom lifts may name an SF Symbol ("figure.…").
+    ///
+    /// For the session surfaces, which drew `Image(icon)` when they only ever showed the five
+    /// tier lifts. An All Lifts session can hold any lift, and an asset lookup on a symbol name
+    /// draws nothing.
+    init(exerciseIcon icon: String) {
+        if icon.starts(with: "figure.") {
+            self.init(systemName: icon)
+        } else {
+            self.init(icon)
+        }
+    }
+}

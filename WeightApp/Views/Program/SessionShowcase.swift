@@ -161,7 +161,12 @@ final class ShowcaseSessionDraftService: SessionDraftService {
 
     private init() {}
 
-    func generateDraft(context: DraftContext, catalog: [SetPlanCatalogEntry]) async throws -> MockDayPlan {
+    func generateDraft(
+        context: DraftContext,
+        catalog: [SetPlanCatalogEntry],
+        mode: SessionMode,
+        lifts: [SessionLocalLift]
+    ) async throws -> MockDayPlan {
         // Long enough to photograph the loading state, which cycles its captions and is
         // itself worth a screenshot. Fixed rather than randomised — everything else here
         // is reproducible and the wait should be too.

@@ -251,6 +251,32 @@ struct CheckInView: View {
     @State private var tierJourneyHideTierName = false
     @State private var suppressTierDisplay = false
 
+    // TIER GUIDE EXPERIMENT — see `TierGuideExperiment` (APIConfig.swift). Delete this block
+    // and every other `// TIER GUIDE EXPERIMENT` line to revert.
+    @AppStorage(TierGuideExperiment.key) private var tierGuideStoredFlag = true  // TIER GUIDE EXPERIMENT
+    @Namespace private var tierGuideNS  // TIER GUIDE EXPERIMENT
+    /// Which surface the open journey card was raised from, for analytics.  // TIER GUIDE EXPERIMENT
+    @State private var tierGuideJourneySurface: TierGuideSurface?  // TIER GUIDE EXPERIMENT (nil = raised automatically)
+    private var tierGuideEnabled: Bool { TierGuideExperiment.enabled(stored: tierGuideStoredFlag) }  // TIER GUIDE EXPERIMENT
+    /// `.completion` (later tier-ups) always stays on `TierJourneyOverlay`.  // TIER GUIDE EXPERIMENT
+    private var tierGuideOwnsJourneyCard: Bool {  // TIER GUIDE EXPERIMENT
+        guard tierGuideEnabled else { return false }  // TIER GUIDE EXPERIMENT
+        if case .completion = tierJourneyMode { return false }  // TIER GUIDE EXPERIMENT
+        return true  // TIER GUIDE EXPERIMENT
+    }  // TIER GUIDE EXPERIMENT
+    private var tierGuideCardShowing: Bool {  // TIER GUIDE EXPERIMENT
+        (showTierJourneyOverlay && tierGuideOwnsJourneyCard) || (showBaselineReveal && tierGuideEnabled)  // TIER GUIDE EXPERIMENT
+    }  // TIER GUIDE EXPERIMENT
+    private var tierGuideLoggedCount: Int {  // TIER GUIDE EXPERIMENT
+        strengthTierResult.exerciseTiers.filter { $0.e1rm != nil }.count  // TIER GUIDE EXPERIMENT
+    }  // TIER GUIDE EXPERIMENT
+    private var tierGuideWidgetVisible: Bool {  // TIER GUIDE EXPERIMENT
+        tierGuideEnabled && hasSeenTierIntro && !userProperties.hasMetStrengthTierConditions && !sessionVisible  // TIER GUIDE EXPERIMENT
+    }  // TIER GUIDE EXPERIMENT
+    /// The spring every Tier Guide card exit uses, so the poster's flight into the widget  // TIER GUIDE EXPERIMENT
+    /// reads as one motion rather than the 0.18s fade the shipped cards use.  // TIER GUIDE EXPERIMENT
+    private static let tierGuideSpring = Animation.spring(response: 0.45, dampingFraction: 0.82)  // TIER GUIDE EXPERIMENT
+
     // Baseline reveal overlay: the "this lift now has a number" moment, which replaces the
     // tier journey's "Nice Work" counter for the just-logged case and for the starting-tier
     // unlock. See `BaselineRevealOverlay` for what it does and does not take over.
@@ -812,6 +838,19 @@ struct CheckInView: View {
                         .transition(.opacity)
                     }
 
+                    // TIER GUIDE EXPERIMENT — the session rail's slot, while no session is live.
+                    // Conditional, so like the rail it carries neither `.id("checkInTop")` nor  // TIER GUIDE EXPERIMENT
+                    // the rail measurement; both stay on `yourLiftsTray`.  // TIER GUIDE EXPERIMENT
+                    if tierGuideWidgetVisible {  // TIER GUIDE EXPERIMENT
+                        TierGuideWidget(  // TIER GUIDE EXPERIMENT
+                            loggedCount: tierGuideLoggedCount,  // TIER GUIDE EXPERIMENT
+                            namespace: tierGuideNS,  // TIER GUIDE EXPERIMENT
+                            cardShowing: tierGuideCardShowing,  // TIER GUIDE EXPERIMENT
+                            onTap: openTierGuideFromWidget  // TIER GUIDE EXPERIMENT
+                        )  // TIER GUIDE EXPERIMENT
+                        .transition(.opacity)  // TIER GUIDE EXPERIMENT
+                    }  // TIER GUIDE EXPERIMENT
+
                     yourLiftsTray
                         .id("checkInTop")
                         .background(
@@ -970,7 +1009,22 @@ struct CheckInView: View {
                 }
             }
 
-            if showTierJourneyOverlay {
+            // TIER GUIDE EXPERIMENT — the video version of the intro / resume card.
+            if showTierJourneyOverlay && tierGuideOwnsJourneyCard {  // TIER GUIDE EXPERIMENT
+                TierGuideJourneyCard(  // TIER GUIDE EXPERIMENT
+                    mode: tierJourneyMode,  // TIER GUIDE EXPERIMENT
+                    exerciseTiers: strengthTierResult.exerciseTiers,  // TIER GUIDE EXPERIMENT
+                    surface: tierGuideJourneySurface ?? (hasSeenTierIntro ? .resume : .intro),  // TIER GUIDE EXPERIMENT
+                    namespace: tierGuideNS,  // TIER GUIDE EXPERIMENT
+                    onDismiss: { tierGuideDismissJourney() },  // TIER GUIDE EXPERIMENT
+                    onNotYet: { tierGuideDismissJourney(flashInputs: false) },  // TIER GUIDE EXPERIMENT
+                    onNavigateToExercise: { navigateToTierExercise($0) }  // TIER GUIDE EXPERIMENT
+                )  // TIER GUIDE EXPERIMENT
+                .transition(.opacity)  // TIER GUIDE EXPERIMENT
+                .zIndex(21)  // TIER GUIDE EXPERIMENT
+            }  // TIER GUIDE EXPERIMENT
+
+            if showTierJourneyOverlay && !tierGuideOwnsJourneyCard {  // TIER GUIDE EXPERIMENT (was: `if showTierJourneyOverlay {`)
                 TierJourneyOverlay(
                     mode: tierJourneyMode,
                     exerciseTiers: strengthTierResult.exerciseTiers,
@@ -1027,7 +1081,33 @@ struct CheckInView: View {
                 .zIndex(22)
             }
 
-            if showBaselineReveal, let revealExercise = baselineRevealExercise {
+            // TIER GUIDE EXPERIMENT — the video version of the per-lift / unlock receipt.
+            if showBaselineReveal, tierGuideEnabled, let revealExercise = baselineRevealExercise {  // TIER GUIDE EXPERIMENT
+                TierGuideRevealCard(  // TIER GUIDE EXPERIMENT
+                    mode: baselineRevealMode,  // TIER GUIDE EXPERIMENT
+                    exercise: revealExercise,  // TIER GUIDE EXPERIMENT
+                    e1rm: baselineRevealE1RM,  // TIER GUIDE EXPERIMENT
+                    exerciseTiers: strengthTierResult.exerciseTiers,  // TIER GUIDE EXPERIMENT
+                    unit: userProperties.preferredWeightUnit,  // TIER GUIDE EXPERIMENT
+                    namespace: tierGuideNS,  // TIER GUIDE EXPERIMENT
+                    onDismiss: { tierGuideDismissReveal() },  // TIER GUIDE EXPERIMENT
+                    onNavigateToExercise: { exerciseId in  // TIER GUIDE EXPERIMENT
+                        AmplitudeService.shared.track(.baselineRevealNextUpTapped(  // TIER GUIDE EXPERIMENT
+                            exercise: revealExercise.name, liftsLogged: baselineRevealLoggedCount  // TIER GUIDE EXPERIMENT
+                        ))  // TIER GUIDE EXPERIMENT
+                        navigateToTierExercise(exerciseId)  // TIER GUIDE EXPERIMENT
+                    },  // TIER GUIDE EXPERIMENT
+                    onNavigateToStrength: {  // TIER GUIDE EXPERIMENT
+                        selectedSetData.pendingScrollToStrengthTop = true  // TIER GUIDE EXPERIMENT
+                        selectedTab = .strength  // TIER GUIDE EXPERIMENT
+                    },  // TIER GUIDE EXPERIMENT
+                    onReset: { undoBaselineReveal() }  // TIER GUIDE EXPERIMENT
+                )  // TIER GUIDE EXPERIMENT
+                .transition(.opacity)  // TIER GUIDE EXPERIMENT
+                .zIndex(23)  // TIER GUIDE EXPERIMENT
+            }  // TIER GUIDE EXPERIMENT
+
+            if showBaselineReveal, !tierGuideEnabled, let revealExercise = baselineRevealExercise {  // TIER GUIDE EXPERIMENT (was: without `!tierGuideEnabled`)
                 BaselineRevealOverlay(
                     mode: baselineRevealMode,
                     exercise: revealExercise,
@@ -7720,7 +7800,6 @@ struct CheckInView: View {
                     withAnimation(.easeOut(duration: 0.18)) {
                         showSubmitOverlay = false
                     }
-                    selectedSetData.pendingScrollToMilestones = true
                     selectedTab = .strength
                 } label: {
                     Text("See Milestones")
@@ -8608,9 +8687,14 @@ struct CheckInView: View {
         // highlight that stays dark for no reason the user can see.
         isLiftSelectionMuted = false
 
-        let needsGroupChange = activeGroupId != ExerciseGroup.yourLiftsId
+        // Your Lifts holds the five tier lifts by default, so a Tier Lifts session always lands
+        // there. An All Lifts session can name any lift: if Your Lifts does not hold it, stay in
+        // the current group when that has it, otherwise use the first group (in tray order) that
+        // does. With no group holding it there is nothing to select, so the target stays put.
+        let targetGroupId = sessionGroupId(for: exerciseId)
+        let needsGroupChange = activeGroupId != targetGroupId
         if needsGroupChange {
-            activeGroupId = ExerciseGroup.yourLiftsId
+            activeGroupId = targetGroupId
             DispatchQueue.main.async {
                 if let index = activeGroupExercises.firstIndex(where: { $0.id == exerciseId }) {
                     selectedLiftIndex = index
@@ -8629,6 +8713,22 @@ struct CheckInView: View {
                 triggerLogSetFlash(markFieldsSet: false)
             }
         }
+    }
+
+    /// The group to show when a session sends the user to `exerciseId`. See
+    /// `navigateToTierExercise`.
+    private func sessionGroupId(for exerciseId: UUID) -> UUID {
+        func holds(_ groupId: UUID) -> Bool {
+            allGroups.contains { $0.groupId == groupId && $0.exerciseIds.contains(exerciseId) }
+        }
+        if holds(ExerciseGroup.yourLiftsId) { return ExerciseGroup.yourLiftsId }
+        if holds(activeGroupId) { return activeGroupId }
+        if let first = allGroups
+            .filter({ $0.exerciseIds.contains(exerciseId) })
+            .min(by: { $0.sortOrder < $1.sortOrder }) {
+            return first.groupId
+        }
+        return ExerciseGroup.yourLiftsId
     }
 
     private func shortDisplayName(for name: String) -> String {
@@ -8757,6 +8857,59 @@ struct CheckInView: View {
         }
     }
 
+    // MARK: - TIER GUIDE EXPERIMENT (see `TierGuideExperiment`; delete this whole block to revert)
+
+    /// `TierJourneyOverlay`'s `onDismiss`, copied, with the Tier Guide spring in place of the
+    /// 0.18s fade. The spring is what carries the poster's flight into the widget, and on the
+    /// first dismissal the widget appears in this same transaction (it keys off
+    /// `hasSeenTierIntro`), so the poster has somewhere to land.
+    ///
+    /// `flashInputs: false` is "Not yet": same dismissal (the intro still counts as seen, so the
+    /// widget appears), minus the log-set flash, which would be nagging someone who just said no.
+    private func tierGuideDismissJourney(flashInputs: Bool = true) {
+        let wasIntro = { if case .intro = tierJourneyMode { return true }; return false }()
+        suppressTierDisplay = false
+        withAnimation(Self.tierGuideSpring) {
+            if wasIntro {
+                hasSeenTierIntro = true
+            }
+            showTierJourneyOverlay = false
+        }
+        tierGuideJourneySurface = nil
+        // Highlight log set inputs after intro dismiss — as the shipped card does, a little
+        // later so the flight has landed first.
+        if wasIntro && flashInputs {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                triggerLogSetFlash(markFieldsSet: false)
+            }
+        }
+    }
+
+    /// `dismissBaselineReveal`, with the Tier Guide spring.
+    private func tierGuideDismissReveal() {
+        suppressTierDisplay = false
+        withAnimation(Self.tierGuideSpring) {
+            showBaselineReveal = false
+        }
+    }
+
+    /// The widget's play button: reopen the card for wherever the journey stands, the same
+    /// way `evaluateTierJourney`'s resume branch chooses its mode.
+    private func openTierGuideFromWidget() {
+        guard !showTierJourneyOverlay, !showBaselineReveal, !showCalibrationAlert else { return }
+        let logged = tierGuideLoggedCount
+        AmplitudeService.shared.track(.tierGuideWidgetTapped(
+            clip: TierGuideClip.forLoggedCount(logged).rawValue, liftsLogged: logged
+        ))
+        tierGuideJourneySurface = .widget
+        withAnimation(Self.tierGuideSpring) {
+            tierJourneyMode = logged == 0 ? .intro : .progress(justLoggedId: nil)
+            showTierJourneyOverlay = true
+        }
+    }
+
+    // MARK: - end TIER GUIDE EXPERIMENT
+
     /// Delete the set that produced this reveal.
     ///
     /// `deleteSet` does the substantive work: soft-delete, the associated `Estimated1RM`,
@@ -8859,11 +9012,11 @@ struct CheckInView: View {
         }
         PushNotificationService.shared.cancelSessionReminder(reason: "tier_unlocked")
 
-        // Raises the paywall ten seconds from now, over whatever the user is looking at by
-        // then. Scheduled from HERE rather than from a view's `onAppear` because this is the
-        // app's only once-ever unlock choke point — the guard at the top of this method has no
-        // un-set path — so the trigger cannot fire twice or be missed by a tab change.
-        TierUnlockUpsellPresenter.shared.scheduleAfterUnlock(isPremium: isPremium)
+        // Arms the paywall; it fires ten seconds after the user next sees the Strength tab (see
+        // `TierUnlockUpsellPresenter`). Armed from HERE because this is the app's only once-ever
+        // unlock choke point — the guard at the top of this method has no un-set path — so it
+        // cannot be armed twice or missed.
+        TierUnlockUpsellPresenter.shared.armAfterUnlock(isPremium: isPremium)
         Task {
             let request = UserPropertiesRequest(hasMetStrengthTierConditions: true)
             _ = try? await APIService.shared.updateUserProperties(request)
