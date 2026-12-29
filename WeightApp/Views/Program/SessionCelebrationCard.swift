@@ -199,7 +199,7 @@ struct SessionCelebrationCard: View {
                                           lineWidth: isNext(item) ? ringWidth * 2 : ringWidth)
                             .frame(width: badgeSize, height: badgeSize)
 
-                        Image(item.icon)
+                        Image(exerciseIcon: item.icon)
                             .resizable()
                             .scaledToFit()
                             .frame(width: badgeSize * 0.52, height: badgeSize * 0.52)

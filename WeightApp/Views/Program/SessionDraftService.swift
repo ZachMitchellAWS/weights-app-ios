@@ -39,8 +39,8 @@ struct DraftContext {
     /// "untouched" and "deliberately picked all five" would be indistinguishable, both to
     /// `isEmpty` and to anything reading this later.
     ///
-    /// NOT YET SENT. Nothing in the request carries this; see `liftSelector` in
-    /// ProgramMockView.
+    /// Sent as `excluded_lifts` in Tier Lifts mode only. All Lifts has no lift selector, and
+    /// the backend ignores the field there.
     var excludedLifts: Set<String> = []
 
     var isEmpty: Bool {
@@ -89,12 +89,28 @@ enum DraftError: Error {
     }
 }
 
+/// One of the user's own lifts, as the session needs it: enough to resolve a generated item
+/// and draw it. Built from non-deleted `Exercise`s by the view, which holds the query.
+struct SessionLocalLift {
+    let id: UUID
+    let name: String
+    let icon: String
+}
+
 protocol SessionDraftService {
     /// - Parameter catalog: every set plan available to this user, built-ins and their own.
     ///   Passed in rather than read here because the catalog lives in SwiftData and the
     ///   view already holds the `ModelContext` — a service singleton would have to acquire
     ///   one just to fetch it.
-    func generateDraft(context: DraftContext, catalog: [SetPlanCatalogEntry]) async throws -> MockDayPlan
+    /// - Parameter mode: which lifts the session is built from.
+    /// - Parameter lifts: the user's own lifts, for resolving an All Lifts answer. Tier Lifts
+    ///   resolves against `TrendsCalculator.fundamentalExercises` and ignores it.
+    func generateDraft(
+        context: DraftContext,
+        catalog: [SetPlanCatalogEntry],
+        mode: SessionMode,
+        lifts: [SessionLocalLift]
+    ) async throws -> MockDayPlan
 }
 
 @Observable
@@ -113,7 +129,12 @@ final class MockSessionDraftService: SessionDraftService {
 
     private init() {}
 
-    func generateDraft(context: DraftContext, catalog: [SetPlanCatalogEntry]) async throws -> MockDayPlan {
+    func generateDraft(
+        context: DraftContext,
+        catalog: [SetPlanCatalogEntry],
+        mode: SessionMode,
+        lifts: [SessionLocalLift]
+    ) async throws -> MockDayPlan {
         // 1.5–2.5s, varied so the wait never feels like a fixed animation.
         let delay = Double.random(in: 1.5...2.5)
         try? await Task.sleep(for: .seconds(delay))
@@ -171,7 +192,12 @@ final class LiveSessionDraftService: SessionDraftService {
 
     private init() {}
 
-    func generateDraft(context: DraftContext, catalog: [SetPlanCatalogEntry]) async throws -> MockDayPlan {
+    func generateDraft(
+        context: DraftContext,
+        catalog: [SetPlanCatalogEntry],
+        mode: SessionMode,
+        lifts: [SessionLocalLift]
+    ) async throws -> MockDayPlan {
         guard !catalog.isEmpty else {
             // The backend rejects an empty catalog with a 400. Caught here so a seeding
             // failure does not read to the user as a generation failure.
@@ -182,13 +208,15 @@ final class LiveSessionDraftService: SessionDraftService {
         let response: GeneratedSessionResponse
         do {
             response = try await APIService.shared.generateSession(
+                mode: mode,
                 catalog: catalog,
                 // A Set has no order, so sorting keeps the request stable across taps.
                 chips: Array(context.chips.sorted().prefix(SessionContextLimits.maxChips)),
                 note: context.truncatedNote,
                 // Same reasoning. The backend drops names it does not recognise and ignores
-                // the field entirely if it would leave no lifts, so no clamping here.
-                excludedLifts: context.excludedLifts.sorted()
+                // the field entirely if it would leave no lifts, so no clamping here. Tier
+                // Lifts only: the selector is the five, and means nothing to a collection.
+                excludedLifts: mode == .tier ? context.excludedLifts.sorted() : []
             )
         } catch let error as APIError {
             throw Self.draftError(for: error)
@@ -204,13 +232,16 @@ final class LiveSessionDraftService: SessionDraftService {
         }
 
         let items = Self.progressFirst(
-            session.items.compactMap { Self.planItem(from: $0, catalog: catalog) }
+            session.items.compactMap {
+                Self.planItem(from: $0, catalog: catalog, mode: mode, lifts: lifts)
+            }
         )
 
         // Distinct from the above: the backend DID send lifts and none of them resolved
-        // locally. The backend guarantees every id it returns is one we sent, so this
+        // locally. The backend guarantees every id it returns is one it offered, so this
         // means something is wrong on this side — a lift missing from
-        // `fundamentalExercises`, say — and is worth surfacing as a failure.
+        // `fundamentalExercises`, or (All Lifts) one deleted locally but not yet synced —
+        // and is worth surfacing as a failure.
         guard !items.isEmpty else {
             SyncLogger.api.error("Session generation returned \(session.items.count) items, none resolvable locally")
             throw DraftError.emptySession
@@ -219,7 +250,8 @@ final class LiveSessionDraftService: SessionDraftService {
         // `note_used == false` means the note was withheld — flagged, or unscreenable. The
         // client is deliberately not told which.
         let noteOmitted = !context.truncatedNote.isEmpty && response.noteUsed == false
-        return MockDayPlan(summary: session.summary, items: items, noteOmitted: noteOmitted)
+        return MockDayPlan(summary: session.summary, items: items, noteOmitted: noteOmitted,
+                           mode: mode)
     }
 
     // MARK: Mapping
@@ -267,18 +299,28 @@ final class LiveSessionDraftService: SessionDraftService {
 
     private static func planItem(
         from item: GeneratedSessionItem,
-        catalog: [SetPlanCatalogEntry]
+        catalog: [SetPlanCatalogEntry],
+        mode: SessionMode,
+        lifts: [SessionLocalLift]
     ) -> MockPlanItem? {
         let exerciseId = UUID(uuidString: item.exerciseId)
         let setPlanId = UUID(uuidString: item.setPlanId)
 
         // The icon is not on the wire — it is client-side presentation, so it is resolved
-        // from the same table the rest of the app draws lift icons from.
-        let fundamental = TrendsCalculator.fundamentalExercises.first { candidate in
-            if let exerciseId, candidate.id == exerciseId { return true }
-            return candidate.name == item.exerciseName
+        // from the same table the rest of the app draws lift icons from. Id first, name
+        // second, for both modes.
+        let resolved: SessionLocalLift?
+        switch mode {
+        case .tier:
+            resolved = TrendsCalculator.fundamentalExercises.first { candidate in
+                if let exerciseId, candidate.id == exerciseId { return true }
+                return candidate.name == item.exerciseName
+            }.map { SessionLocalLift(id: $0.id, name: $0.name, icon: $0.icon) }
+        case .all:
+            resolved = lifts.first { $0.id == exerciseId }
+                ?? lifts.first { $0.name == item.exerciseName }
         }
-        guard let fundamental else { return nil }
+        guard let lift = resolved else { return nil }
 
         // The sequence comes from the catalog WE sent, never from the response. The
         // backend echoes ids and names only; the effort keys are ours and stay ours.
@@ -297,10 +339,10 @@ final class LiveSessionDraftService: SessionDraftService {
         guard !sequence.isEmpty else { return nil }
 
         return MockPlanItem(
-            exerciseId: fundamental.id,
+            exerciseId: lift.id,
             setPlanId: setPlanId,
-            exerciseName: fundamental.name,
-            icon: fundamental.icon,
+            exerciseName: lift.name,
+            icon: lift.icon,
             planName: entry?.name ?? item.setPlanName,
             sequence: sequence,
             detail: detail(for: sequence),

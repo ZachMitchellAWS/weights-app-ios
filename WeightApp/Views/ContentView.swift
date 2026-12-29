@@ -15,7 +15,6 @@ class SelectedSetData: ObservableObject {
     @Published var weight: Double?
     @Published var shouldPopulate: Bool = false
     @Published var pendingScrollToStrengthTop: Bool = false
-    @Published var pendingScrollToMilestones: Bool = false
     @Published var pendingShowSettings: Bool = false
 }
 

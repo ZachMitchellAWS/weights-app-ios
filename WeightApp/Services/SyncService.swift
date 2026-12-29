@@ -1945,6 +1945,7 @@ class SyncService: ObservableObject {
         retryQueue.clearAll()
         UserDefaults.standard.removeObject(forKey: Self.syncStateKey)
         UserDefaults.standard.removeObject(forKey: "hasSeenTierIntro")
+        UserDefaults.standard.removeObject(forKey: "tierGuideWatched")  // TIER GUIDE EXPERIMENT
         UserDefaults.standard.removeObject(forKey: "hasSeenLiftTutorialAfterTierUnlock")
         // Cleared alongside the tutorial flag above — they are two stages of the same
         // intro flow, so a re-login replays it from the start rather than half of it.

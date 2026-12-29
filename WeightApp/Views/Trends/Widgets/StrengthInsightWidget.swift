@@ -41,25 +41,11 @@ struct StrengthInsightWidget: View {
         audioPlayer.currentlyPlayingSectionTitle == audioTitle && audioPlayer.isPlaying
     }
 
-    private var daysRemaining: Int? {
-        guard let item = latestTierUnlock,
-              let generatedAt = item.generatedAt else { return nil }
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        var date = formatter.date(from: generatedAt)
-        if date == nil {
-            formatter.formatOptions = [.withInternetDateTime]
-            date = formatter.date(from: generatedAt)
-        }
-        guard let generated = date else { return nil }
-        let expiresAt = generated.addingTimeInterval(3 * 24 * 60 * 60)
-        let remaining = Calendar.current.dateComponents([.day], from: Date(), to: expiresAt).day ?? 0
-        return max(0, remaining)
-    }
-
     var body: some View {
         if let item = latestTierUnlock {
-            VStack(spacing: 16) {
+            // Tighter than it was (16pt spacing, an expiry line under the button, a stacked
+            // label/chevron): the same content in noticeably less height.
+            VStack(spacing: 10) {
                 Text("STRENGTH INSIGHT")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white)
@@ -80,18 +66,12 @@ struct StrengthInsightWidget: View {
                             .animation(.easeInOut(duration: 0.6).repeatCount(3, autoreverses: true), value: showAttentionPulse)
                     }
                     .buttonStyle(.plain)
-
-                    if let days = daysRemaining {
-                        Text("Expires in \(days) day\(days == 1 ? "" : "s")")
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.5))
-                    }
                 } else if waitingForAudio {
                     // User tapped — show loading state
                     ProgressView()
                         .tint(Color.appAccent)
                         .scaleEffect(1.5)
-                        .frame(width: 72, height: 72)
+                        .frame(width: 56, height: 56)
                         .fixedSize()
                 } else {
                     // Ambient visual — shown before audio arrives or when URL expired
@@ -108,7 +88,7 @@ struct StrengthInsightWidget: View {
 
                             Circle()
                                 .stroke(Color.appAccent, lineWidth: audioAnimationPhase ? 2 : 0.5)
-                                .padding(12)
+                                .padding(8)
                                 .opacity(audioAnimationPhase ? 0.6 : 0.15)
 
                             Image(systemName: "waveform")
@@ -116,7 +96,7 @@ struct StrengthInsightWidget: View {
                                 .foregroundStyle(Color.appAccent)
                                 .opacity(audioAnimationPhase ? 1.0 : 0.35)
                         }
-                        .frame(width: 72, height: 72)
+                        .frame(width: 56, height: 56)
                         .fixedSize()
                         .drawingGroup()
                     }
@@ -134,7 +114,8 @@ struct StrengthInsightWidget: View {
                         isExpanded.toggle()
                     }
                 } label: {
-                    VStack(spacing: 6) {
+                    // Label and chevron on one line rather than stacked.
+                    HStack(spacing: 6) {
                         Text("FULL INSIGHT")
                             .font(.caption.weight(.semibold))
                             .tracking(2)
@@ -184,7 +165,8 @@ struct StrengthInsightWidget: View {
                     .transition(.opacity)
                 }
             }
-            .padding()
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
             .frame(maxWidth: .infinity)
             .background(Color(white: 0.14))
             .clipShape(RoundedRectangle(cornerRadius: 12))

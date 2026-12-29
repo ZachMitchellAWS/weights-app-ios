@@ -88,6 +88,12 @@ class AuthViewModel: ObservableObject {
         SyncService.shared.markOnboardingCompletePending()
         // Arms the one-off "reached the Lift tab" record — see `armFirstLiftTabSeen`.
         SyncService.shared.armFirstLiftTabSeen()
+        // New users meet the Your Lifts tray fully collapsed (one row), whatever they picked in
+        // onboarding. Written as their stored preference, so the first chevron tap replaces it
+        // and is remembered as usual. Existing users never pass through here, so a tray they
+        // never touched keeps its old `.default` fallback. The Lift tab is not mounted until the
+        // post-auth flow ends, so `CheckInView.onAppear` reads this value.
+        LiftsTrayHeight.persisted = .compact
         Task { await SyncService.shared.syncOnboardingCompleteIfNeeded() }
     }
 

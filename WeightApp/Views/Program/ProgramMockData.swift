@@ -106,6 +106,9 @@ struct MockDayPlan {
     /// generated plan, so it rides along everywhere the plan already goes — including into
     /// the store, which is what makes it survive a cold launch.
     var noteOmitted: Bool = false
+    /// Which lifts this plan was built from. Rides along with the plan into the store for the
+    /// same reason as `noteOmitted`, so Revise and a cold launch keep the session's mode.
+    var mode: SessionMode = .tier
 
     var totalSets: Int { items.reduce(0) { $0 + $1.totalSets } }
     var completedSets: Int { items.reduce(0) { $0 + $1.completedSets } }

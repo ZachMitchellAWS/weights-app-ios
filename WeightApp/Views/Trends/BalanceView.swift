@@ -21,7 +21,6 @@ struct BalanceView: View {
     @State private var showUpsell = false
     @State private var showInsightUpsell = false
     var audioPlayer: AudioPlayerManager
-    @State private var previousTierUnlockCount: Int = NarrativeBadgeService.shared.tierUnlocks.count
 
     private var isPremium: Bool {
         if FreeOverride.isEnabled { return false }
@@ -139,14 +138,11 @@ struct BalanceView: View {
             balanceData = TrendsCalculator.strengthBalance(from: allEstimated1RM)
         }
         .onAppear {
-            if selectedSetData.pendingScrollToMilestones {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    withAnimation {
-                        proxy.scrollTo("strengthMilestonesWidget", anchor: .top)
-                    }
-                }
-                selectedSetData.pendingScrollToMilestones = false
-            } else if selectedSetData.pendingScrollToStrengthTop {
+            // Starts the post-unlock paywall's ten-second clock on the first visit after the
+            // starting tier unlocks; a no-op every other time.
+            TierUnlockUpsellPresenter.shared.strengthTabAppeared(isPremium: isPremium)
+
+            if selectedSetData.pendingScrollToStrengthTop {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                     withAnimation {
                         proxy.scrollTo("strengthTierWidget", anchor: .top)
@@ -164,26 +160,6 @@ struct BalanceView: View {
                 }
                 selectedSetData.pendingScrollToStrengthTop = false
             }
-        }
-        .onChange(of: selectedSetData.pendingScrollToMilestones) { _, shouldScroll in
-            if shouldScroll {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    withAnimation {
-                        proxy.scrollTo("strengthMilestonesWidget", anchor: .top)
-                    }
-                }
-                selectedSetData.pendingScrollToMilestones = false
-            }
-        }
-        .onChange(of: NarrativeBadgeService.shared.tierUnlocks.count) { _, newCount in
-            if newCount > previousTierUnlockCount {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    withAnimation {
-                        proxy.scrollTo("strengthInsightWidget", anchor: .top)
-                    }
-                }
-            }
-            previousTierUnlockCount = newCount
         }
         } // ScrollViewReader
         .task {

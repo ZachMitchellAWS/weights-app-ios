@@ -2,8 +2,17 @@
 //  TierUnlockUpsellPresenter.swift
 //  WeightApp
 //
-//  Raises the premium paywall once, ten seconds after a user unlocks their starting strength
-//  tier, wherever they happen to be in the app.
+//  Raises the premium paywall once, ten seconds after a user first sees the Strength tab
+//  following the unlock of their starting strength tier, wherever they are by then.
+//
+//  TWO STEPS (since 1.2.4). The unlock ARMS it (`armAfterUnlock`); the first Strength-tab
+//  appearance after that STARTS the ten-second clock (`strengthTabAppeared`). Before, the clock
+//  started at the unlock itself, so the paywall could land while the user was still on the
+//  Lift tab and had never seen the tier it was selling against. The armed flag is persisted,
+//  so a user who unlocks, leaves, and opens the Strength tab days later still gets it then.
+//
+//  AUDIO. If a Strength insight is playing when the ten seconds are up, the paywall waits for it
+//  to finish (or be paused), plus a 1.5s beat. Otherwise the timing is unchanged.
 //
 //  WHY THIS MOMENT. Unlocking the tier is the first time the app has told the user something
 //  about themselves they did not already know, and it is the strongest predictor the funnel has:
@@ -12,10 +21,10 @@
 //  offer immediately after is showing it at the one point where the product has just proven
 //  itself.
 //
-//  WHY TEN SECONDS AND NOT ZERO. The unlock already draws its own celebration, and a paywall
-//  landing on top of it would read as the app interrupting its own good news to ask for money.
-//  Ten seconds is long enough for that to land and be dismissed, short enough that the
-//  connection between the two is still obvious.
+//  WHY TEN SECONDS AND NOT ZERO. The Strength tab is where the user first reads their tier, and a
+//  paywall landing on top of it would read as the app interrupting its own good news to ask for
+//  money. Ten seconds is long enough for that to land, short enough that the connection between
+//  the two is still obvious.
 //
 //  WHY A PRESENTER RATHER THAN A SHEET ON `CheckInView`. "Regardless of where they are in the
 //  app" is the requirement, and the unlock is detected deep inside the Lift tab. This is the
@@ -32,8 +41,11 @@ import Combine
 final class TierUnlockUpsellPresenter: ObservableObject {
     static let shared = TierUnlockUpsellPresenter()
 
-    /// Ten seconds after the unlock. See the file header for why not zero.
+    /// Ten seconds after the first post-unlock Strength-tab appearance. See the header.
     static let delay: TimeInterval = 10
+
+    /// Pause between a Strength insight finishing and the paywall, when one was playing.
+    static let afterAudioBeat: TimeInterval = 1.5
 
     /// Watched by `WeightAppApp`, which owns the cover.
     @Published var isPresented = false
@@ -45,37 +57,63 @@ final class TierUnlockUpsellPresenter: ObservableObject {
     /// unlock re-detected after a reinstall-and-resync, this is what stops a second showing.
     private static let shownKey = "tierUnlockUpsellShown"
 
+    /// Set at the unlock, cleared when the paywall fires. Persisted so the Strength-tab trigger
+    /// survives a relaunch between the unlock and the first visit — and a kill DURING the ten
+    /// seconds, since it is only cleared at fire time.
+    private static let armedKey = "tierUnlockUpsellArmed"
+
     private var pending: Task<Void, Never>?
 
     private init() {}
 
     var hasShown: Bool { UserDefaults.standard.bool(forKey: Self.shownKey) }
 
-    /// Called from the unlock itself. Starts the clock.
+    /// Called from the unlock itself. Arms the paywall; nothing is shown yet.
     ///
-    /// - Parameter isPremium: skip entirely for subscribers. Evaluated at SCHEDULE time rather
-    ///   than at fire time, which is a deliberate simplification: reaching premium inside the
-    ///   ten-second window requires seeing a paywall, buying, and returning, which is not a
-    ///   sequence that fits. A premium user who somehow got here would see a paywall for
-    ///   something they own, so if this assumption ever stops holding, re-check on fire.
-    func scheduleAfterUnlock(isPremium: Bool) {
-        guard !isPremium, !hasShown, pending == nil else { return }
+    /// - Parameter isPremium: subscribers are never armed.
+    func armAfterUnlock(isPremium: Bool) {
+        guard !isPremium, !hasShown else { return }
+        UserDefaults.standard.set(true, forKey: Self.armedKey)
+    }
+
+    /// Called whenever the Strength tab appears. Starts the ten-second clock the first time it
+    /// appears while armed; a no-op otherwise.
+    ///
+    /// - Parameter isPremium: checked HERE, not only at arming, because the gap between the
+    ///   unlock and the first Strength-tab visit can now be days — long enough to have
+    ///   subscribed through some other paywall. A subscriber is disarmed for good.
+    func strengthTabAppeared(isPremium: Bool) {
+        let defaults = UserDefaults.standard
+        guard defaults.bool(forKey: Self.armedKey), !hasShown, pending == nil else { return }
+        if isPremium {
+            defaults.removeObject(forKey: Self.armedKey)
+            return
+        }
 
         pending = Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.delay))
             guard !Task.isCancelled else { return }
+            // Never over a Strength insight the user is listening to: if one is playing when
+            // the ten seconds are up, wait for it to finish (or be paused), then a short beat so
+            // the paywall doesn't land on the last word. Not playing = the normal timing.
+            if AudioPlayerManager.shared.isPlaying {
+                while AudioPlayerManager.shared.isPlaying {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    guard !Task.isCancelled else { return }
+                }
+                try? await Task.sleep(for: .seconds(Self.afterAudioBeat))
+                guard !Task.isCancelled else { return }
+            }
             guard let self, !self.hasShown else { return }
             UserDefaults.standard.set(true, forKey: Self.shownKey)
+            UserDefaults.standard.removeObject(forKey: Self.armedKey)
             self.isPresented = true
         }
     }
 
     /// `Task.sleep` suspends rather than dies when the app backgrounds, so a user who leaves
-    /// mid-window gets the paywall when they return — which is correct, since the unlock is
-    /// still the last thing that happened to them. A user who KILLS the app inside the window
-    /// never sees it at all: the flag is only written at fire time, but nothing re-schedules on
-    /// launch, because "ten seconds after the unlock" stops being true once a relaunch has
-    /// happened in between.
+    /// mid-window gets the paywall when they return. A user who KILLS the app inside the window
+    /// is still armed, so the next Strength-tab visit starts the clock again.
     func dismiss() {
         isPresented = false
     }
@@ -86,5 +124,6 @@ final class TierUnlockUpsellPresenter: ObservableObject {
         pending = nil
         isPresented = false
         UserDefaults.standard.removeObject(forKey: Self.shownKey)
+        UserDefaults.standard.removeObject(forKey: Self.armedKey)
     }
 }

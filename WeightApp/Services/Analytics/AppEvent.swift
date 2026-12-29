@@ -44,6 +44,12 @@ enum AppEvent {
     /// retracted — the ratio between the two is the measurement of how often people are
     /// entering a number to see what happens rather than logging real work.
     case baselineRevealUndone(exercise: String, estimated1RM: Double)
+    // TIER GUIDE EXPERIMENT — the Tier Guide videos (see `TierGuideExperiment`).
+    case tierGuideVideoStarted(clip: String, surface: String)  // TIER GUIDE EXPERIMENT
+    case tierGuideVideoCompleted(clip: String, videoDuration: Double)  // TIER GUIDE EXPERIMENT
+    case tierGuideWidgetTapped(clip: String, liftsLogged: Int)  // TIER GUIDE EXPERIMENT
+    case tierGuideCardShown(clip: String, surface: String, liftsLogged: Int)  // TIER GUIDE EXPERIMENT
+    case tierGuideCardChoice(choice: String, clip: String, surface: String, liftsLogged: Int, videoPlayed: Bool, percentWatched: Int, videoDuration: Double, videoCompleted: Bool)  // TIER GUIDE EXPERIMENT
     /// The one-time starting-tier unlock (generic — tier is a property, not in the name).
     case startingStrengthTierUnlocked(tier: String)
     /// The same unlock, fired ONLY when the five baselines were spread over enough time to
@@ -129,9 +135,14 @@ enum AppEvent {
     // `durationSeconds` is the point of these: generation is synchronous behind API
     // Gateway's fixed 29s ceiling, and this is the only place real client-side latency —
     // network included — is visible. CloudWatch sees the Lambda's time, never the user's.
-    case sessionGenerationRequested(trigger: String)
-    case sessionGenerationSucceeded(trigger: String, durationSeconds: Double, liftCount: Int)
-    case sessionGenerationFailed(trigger: String, durationSeconds: Double, reason: String)
+    //
+    // `mode` is "tier" or "all" (`SessionMode.rawValue`) on all three.
+    case sessionGenerationRequested(trigger: String, mode: String)
+    case sessionGenerationSucceeded(trigger: String, durationSeconds: Double, liftCount: Int, mode: String)
+    case sessionGenerationFailed(trigger: String, durationSeconds: Double, reason: String, mode: String)
+    /// The "Your Lifts" cell in Lifts to Consider was toggled (it replaced the Tier Lifts / All Lifts
+    /// switch). `mode` is the one now chosen: "all" when turned on, "tier" when turned off.
+    case sessionModeChanged(mode: String)
 
     // Session completion moments (Lift tab popups). `kind` is "lift" or "session".
     //
@@ -209,6 +220,11 @@ enum AppEvent {
         case .baselineRevealShown: return "Baseline Reveal Shown"
         case .baselineRevealNextUpTapped: return "Baseline Reveal Next Up Tapped"
         case .baselineRevealUndone: return "Baseline Reveal Undone"
+        case .tierGuideVideoStarted: return "Tier Guide Video Started"  // TIER GUIDE EXPERIMENT
+        case .tierGuideVideoCompleted: return "Tier Guide Video Completed"  // TIER GUIDE EXPERIMENT
+        case .tierGuideWidgetTapped: return "Tier Guide Widget Tapped"  // TIER GUIDE EXPERIMENT
+        case .tierGuideCardShown: return "Tier Guide Card Shown"  // TIER GUIDE EXPERIMENT
+        case .tierGuideCardChoice: return "Tier Guide Card Choice"  // TIER GUIDE EXPERIMENT
         case .startingStrengthTierUnlocked: return "Strength Tier Unlocked - Starting"
         case .startingTierUnlockedQualified: return "Strength Tier Unlocked - Qualified"
         case let .strengthTierAchieved(tier, _, _): return "Strength Tier Unlocked - \(tier)"
@@ -244,6 +260,7 @@ enum AppEvent {
         case .sessionGenerationRequested: return "Session Generation Requested"
         case .sessionGenerationSucceeded: return "Session Generation Succeeded"
         case .sessionGenerationFailed: return "Session Generation Failed"
+        case .sessionModeChanged: return "Session Mode Changed"
         case .tutorialClosed: return "Tutorial Closed"
         case .premiumUpsellShown: return "Premium Upsell Shown"
         case .upsellPageViewed: return "Upsell Page Viewed"
@@ -343,6 +360,20 @@ enum AppEvent {
         case let .baselineRevealUndone(exercise, estimated1RM):
             return ["exercise": exercise, "estimated_1rm": estimated1RM]
 
+        // TIER GUIDE EXPERIMENT
+        case let .tierGuideVideoStarted(clip, surface):  // TIER GUIDE EXPERIMENT
+            return ["clip": clip, "surface": surface]  // TIER GUIDE EXPERIMENT
+        case let .tierGuideVideoCompleted(clip, videoDuration):  // TIER GUIDE EXPERIMENT
+            return ["clip": clip, "video_duration": videoDuration]  // TIER GUIDE EXPERIMENT
+        case let .tierGuideWidgetTapped(clip, liftsLogged):  // TIER GUIDE EXPERIMENT
+            return ["clip": clip, "lifts_logged": liftsLogged]  // TIER GUIDE EXPERIMENT
+        case let .tierGuideCardShown(clip, surface, liftsLogged):  // TIER GUIDE EXPERIMENT
+            return ["clip": clip, "surface": surface, "lifts_logged": liftsLogged]  // TIER GUIDE EXPERIMENT
+        case let .tierGuideCardChoice(choice, clip, surface, liftsLogged, videoPlayed, percentWatched, videoDuration, videoCompleted):  // TIER GUIDE EXPERIMENT
+            return ["choice": choice, "clip": clip, "surface": surface, "lifts_logged": liftsLogged,  // TIER GUIDE EXPERIMENT
+                    "video_played": videoPlayed, "percent_watched": percentWatched,  // TIER GUIDE EXPERIMENT
+                    "video_duration": videoDuration, "video_completed": videoCompleted]  // TIER GUIDE EXPERIMENT
+
         case let .strengthSampleShown(widget, liftsLogged):
             return ["widget": widget, "lifts_logged": liftsLogged]
 
@@ -380,22 +411,27 @@ enum AppEvent {
              let .sessionCelebrationDismissed(kind):
             return ["kind": kind]
 
-        case let .sessionGenerationRequested(trigger):
-            return ["trigger": trigger]
+        case let .sessionGenerationRequested(trigger, mode):
+            return ["trigger": trigger, "mode": mode]
 
-        case let .sessionGenerationSucceeded(trigger, durationSeconds, liftCount):
+        case let .sessionGenerationSucceeded(trigger, durationSeconds, liftCount, mode):
             return [
                 "trigger": trigger,
                 "duration_seconds": durationSeconds,
                 "lift_count": liftCount,
+                "mode": mode,
             ]
 
-        case let .sessionGenerationFailed(trigger, durationSeconds, reason):
+        case let .sessionGenerationFailed(trigger, durationSeconds, reason, mode):
             return [
                 "trigger": trigger,
                 "duration_seconds": durationSeconds,
                 "reason": reason,
+                "mode": mode,
             ]
+
+        case let .sessionModeChanged(mode):
+            return ["mode": mode]
 
         case let .tutorialClosed(resourceId, durationSeconds, watchedToEnd):
             return [

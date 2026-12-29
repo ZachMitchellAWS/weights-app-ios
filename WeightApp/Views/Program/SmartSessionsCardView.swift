@@ -133,7 +133,7 @@ struct SmartSessionsCardView: View {
             ForEach(plan.items) { item in
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 10) {
-                        Image(item.icon)
+                        Image(exerciseIcon: item.icon)
                             .resizable().scaledToFit()
                             .frame(width: 32, height: 32)
                             // Brighter than the app's 0.6: these are thin line-art glyphs, and at

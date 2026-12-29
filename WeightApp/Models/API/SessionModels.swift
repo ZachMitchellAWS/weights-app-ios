@@ -18,13 +18,40 @@
 
 import Foundation
 
+// MARK: - Mode
+
+/// Which lifts a session is built from.
+///
+/// `tier` is the original Session feature — the five strength-tier lifts — and what the
+/// backend assumes when no mode is sent, so builds before 1.2.4 are unaffected. `all` builds
+/// from the user's own recently trained lifts (the backend picks the 25 most recent in the last
+/// 90 days, or 25 from the collection when there are none).
+///
+/// The raw values are the wire values. They are also what `@AppStorage` persists and what the
+/// analytics `mode` property carries, so do not rename them.
+enum SessionMode: String, Codable, CaseIterable, Identifiable {
+    case tier
+    case all
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .tier: return "Tier Lifts"
+        case .all: return "All Lifts"
+        }
+    }
+}
+
 // MARK: - Request
 
 struct GeneratedSessionRequest: Encodable {
+    let mode: SessionMode
     let setPlanCatalog: [SetPlanCatalogEntry]
     let userContext: SessionUserContext
 
     enum CodingKeys: String, CodingKey {
+        case mode
         case setPlanCatalog = "set_plan_catalog"
         case userContext = "user_context"
     }
@@ -79,11 +106,14 @@ struct GeneratedSessionResponse: Decodable {
     /// the user, and distinguishing them would tell anyone probing the filter which of the
     /// two they hit. Optional so older responses decode as "used".
     let noteUsed: Bool?
+    /// The mode the backend actually used. Absent from responses served before modes existed.
+    let mode: SessionMode?
 
     enum CodingKeys: String, CodingKey {
         case session
         case nothingToRecommend = "nothing_to_recommend"
         case noteUsed = "note_used"
+        case mode
     }
 }
 
@@ -93,8 +123,9 @@ struct GeneratedSession: Decodable {
 }
 
 struct GeneratedSessionItem: Decodable {
-    /// `exerciseItemId`. Guaranteed to be one we sent — the backend rejects its own
-    /// generation with a 502 rather than returning an id that resolves to nothing.
+    /// `exerciseItemId`. Guaranteed to be a lift the backend offered — it rejects its own
+    /// generation with a 502 rather than returning an id that resolves to nothing. In Tier Lifts
+    /// mode always one of the five; in All Lifts mode any of the user's exercises.
     let exerciseId: String
     let exerciseName: String
     let setPlanId: String
